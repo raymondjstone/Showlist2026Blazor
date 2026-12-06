@@ -75,6 +75,37 @@ public class BugFixRegressionTests : IDisposable
         Assert.Equal(new[] { "Drama" }, GenresOf(db, showId));
     }
 
+    private static int GenreRowId(TestDb db, int showId, string genre)
+    {
+        using var verify = db.CreateContext();
+        return verify.Genres.Include(g => g.genretext)
+            .Single(g => g.show != null && g.show.Id == showId && g.genretext!.genre == genre).Id;
+    }
+
+    [Theory]
+    [InlineData(true)]  // RefreshShowPage
+    [InlineData(false)] // RefreshShows
+    public async Task Refresh_ReusesTheShowsExistingGenreRow_AndIgnoresADuplicatedGenre(bool viaPage)
+    {
+        using var httpTest = new HttpTest();
+        var json = ShowJson(new[] { "Drama", "Drama", "Comedy" });
+        if (viaPage) httpTest.RespondWithJson(new[] { json });
+        else { httpTest.RespondWithJson(json); httpTest.RespondWithJson(Array.Empty<object>()); }
+
+        using var db = new TestDb();
+        var showId = SeedShowWithGenres(db, "Drama");
+        var dramaRowId = GenreRowId(db, showId, "Drama");
+
+        using (var ctx = db.CreateContext())
+        {
+            var service = TestFactory.CreateBackgroundService(ctx);
+            Assert.True(viaPage ? await service.RefreshShowPage(0, 0) : await service.RefreshShows());
+        }
+
+        Assert.Equal(new[] { "Comedy", "Drama" }, GenresOf(db, showId));
+        Assert.Equal(dramaRowId, GenreRowId(db, showId, "Drama"));
+    }
+
     [Fact]
     public async Task RefreshShows_KeepsUnchangedGenres_AndDropsRemovedOnes()
     {

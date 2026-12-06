@@ -379,7 +379,6 @@ namespace Showlist2026.Services
             List<Timezone> timezonelist = _db.Timezones.ToList();
             List<Language> languagelist = _db.Languages.ToList();
             List<GenreText> genretextlist = _db.GenreTexts.ToList();
-            List<Genre> genrelist = _db.Genres.ToList();
             List<Network> networklist = _db.Networks
                                 .Include(s => s.country).ToList();
             List<WebNetwork> webnetworklist = _db.WebNetworks
@@ -523,17 +522,16 @@ namespace Showlist2026.Services
                                     _db.SaveChanges();
                                 }
 
-                                if (s != null)
-                                {
-                                    g = genrelist.FirstOrDefault(a => a.show != null && a.genretext != null && a.genretext.Id == gt.Id && a.show.Id == s.Id);
-                                }
+                                // The show's own genres are Included above; this used to scan a list
+                                // of every show/genre link in the DB for each genre of each show.
+                                g = thisgenre.FirstOrDefault(a => a.genretext == gt)
+                                    ?? s?.Genres?.FirstOrDefault(a => a.genretext != null && a.genretext.Id == gt.Id);
                                 if (g == null)
                                 {
                                     g = new Genre() { genretext = gt, show = s };
-                                    genrelist.Add(g);
                                 }
 
-                                thisgenre.Add(g);
+                                if (!thisgenre.Contains(g)) thisgenre.Add(g);
                             }
                         }
 
@@ -722,7 +720,6 @@ namespace Showlist2026.Services
                 List<Type> typelist = _db.Types.ToList();
                 List<Timezone> timezonelist = _db.Timezones.ToList();
                 List<Language> languagelist = _db.Languages.ToList();
-                List<Genre> genrelist = _db.Genres.ToList();
                 List<GenreText> genretextlist = _db.GenreTexts.ToList();
                 List<Network> networklist = _db.Networks.ToList();
                 List<WebNetwork> webnetworklist = _db.WebNetworks.ToList();
@@ -839,19 +836,17 @@ namespace Showlist2026.Services
                                         _db.SaveChanges();
                                     }
 
-                                    if (s != null)
-                                    {
-                                        g = genrelist.FirstOrDefault(a =>
-                                            a.show != null && a.genretext != null && a.genretext.Id == gt.Id && a.show.Id == s.Id);
-                                    }
+                                    // The show's own genres are Included in slist; this used to scan a list
+                                    // of every show/genre link in the DB for each genre of each show.
+                                    g = thisgenre.FirstOrDefault(a => a.genretext == gt)
+                                        ?? s?.Genres?.FirstOrDefault(a => a.genretext != null && a.genretext.Id == gt.Id);
 
                                     if (g == null)
                                     {
                                         g = new Genre() {genretext = gt, show = s};
-                                        genrelist.Add(g);
                                     }
 
-                                    thisgenre.Add(g);
+                                    if (!thisgenre.Contains(g)) thisgenre.Add(g);
                                 }
                             }
 
