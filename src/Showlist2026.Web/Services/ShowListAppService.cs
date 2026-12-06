@@ -227,14 +227,18 @@ namespace Showlist2026.Services
                     .Include(s => s.Networks.country)
                     .Include(s => s.WebNetworks.country)
                     .Include(s => s.Episodes)
-                    ;
+                    // Genres and Episodes in one SQL query come back as their cross product
+                    // (episodes x genres rows); split them. One round trip instead of the
+                    // previous Count() + First(), which ran the whole query twice.
+                    .AsSplitQuery()
+                    .FirstOrDefault();
 
-                if (s == null || s.Count() < 1)
+                if (s == null)
                 {
                     return null;
                 }
 
-                var show = s.First();
+                var show = s;
 
                 // These loads populate the EF change tracker so navigation properties resolve
                 var temp = _db.GenreTexts.ToList();
@@ -2035,6 +2039,7 @@ namespace Showlist2026.Services
                 .Include(s => s.Networks)
                 .Include(s => s.WebNetworks)
                 .Include(s => s.Genres).ThenInclude(g => g.genretext)
+                .AsSplitQuery()
                 .AsNoTracking()
                 .FirstOrDefault(s => s.Id == showId);
 
@@ -2091,8 +2096,12 @@ namespace Showlist2026.Services
             if (!tvDirs.Any())
                 return model;
 
-            // Build folder -> show lookup
-            var allShows = _db.Shows.AsNoTracking().ToList();
+            // Build folder -> show lookup. Only the columns the lookup and dashboard use - the full
+            // rows (summary, image URLs, ...) for the whole TVMaze mirror were loaded here before.
+            // DefaultFolderName is computed from name alone.
+            var allShows = _db.Shows
+                .Select(s => new Show { Id = s.Id, name = s.name, FolderName = s.FolderName, status = s.status })
+                .ToList();
             var wantedShowIds = _db.Shows
                 .Where(s => s.Wanted == true)
                 .Select(s => s.Id)

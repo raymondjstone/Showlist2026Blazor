@@ -414,7 +414,9 @@ namespace Showlist2026.Services
                 .Include(s => s.Networks.country)
                 .Include(s => s.WebNetworks.country)
                 .Include(s => s.Episodes)
-                .ToList().FirstOrDefault();
+                .OrderBy(s => s.Id)
+                .AsSplitQuery()
+                .FirstOrDefault();
 
 
                     if (s == null || s.needsupdate)
@@ -706,8 +708,14 @@ namespace Showlist2026.Services
         {
             try
             {
+                // Order before Take: the batch is processed newest-update-first below, but the DB
+                // used to hand back an arbitrary 10000. AsSplitQuery: Genres + Episodes in one
+                // query is their cross product, for up to 10000 shows.
                 List<Show> slist = _db.Shows
-                    .Where(s => s.needsupdate).Take(10000)
+                    .Where(s => s.needsupdate)
+                    .OrderByDescending(s => s.updated).ThenBy(s => s.Id)
+                    .Take(10000)
+                    .AsSplitQuery()
                     .Include(s => s.Types)
                     .Include(s => s.Genres)
                     .Include(s => s.WebNetworks)
