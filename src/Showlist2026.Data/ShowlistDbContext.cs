@@ -53,15 +53,11 @@ namespace Showlist2026.Data
                 .HasForeignKey(sl => sl.SuccessorShowId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-            // Indexes for the hot filters. Until these, only the FK columns were indexed, so:
-            // - RefreshShowPage looked up Show.showid (TVMaze id) with a full scan per show,
-            //   250 times per page;
-            // - every Airing Around Now / Missed / Calendar / Next Unwatched / Coming Soon query
-            //   range-filtered Episode.AirDateOffset2 with a full Episode scan;
-            // - "wanted shows" (Wanted) and the refresh backlog (needsupdate) were full scans.
-            modelBuilder.Entity<Show>().HasIndex(s => s.showid);
-            modelBuilder.Entity<Show>().HasIndex(s => s.Wanted);
-            modelBuilder.Entity<Show>().HasIndex(s => s.needsupdate);
+            // Airing Around Now / Missed / Calendar / Next Unwatched / Coming Soon all range-filter
+            // Episode.AirDateOffset2. The raw-SQL indexes from earlier migrations already cover
+            // Show.needsupdate, Show.showid (AddPerformanceIndexes) and Show.Wanted
+            // (MoveWantedToFilterEntities); the existing Episode index is led by season/number,
+            // so it can't serve this range filter.
             modelBuilder.Entity<Episode>().HasIndex(e => e.AirDateOffset2);
         }
     }

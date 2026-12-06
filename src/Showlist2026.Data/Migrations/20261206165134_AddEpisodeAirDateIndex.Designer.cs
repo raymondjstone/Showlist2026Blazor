@@ -12,8 +12,8 @@ using Showlist2026.Data;
 namespace Showlist2026.Data.Migrations
 {
     [DbContext(typeof(ShowlistDbContext))]
-    [Migration("20261206160745_AddQueryIndexes")]
-    partial class AddQueryIndexes
+    [Migration("20261206165134_AddEpisodeAirDateIndex")]
+    partial class AddEpisodeAirDateIndex
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -386,13 +386,7 @@ namespace Showlist2026.Data.Migrations
 
                     b.HasIndex("TypesId");
 
-                    b.HasIndex("Wanted");
-
                     b.HasIndex("WebNetworksId");
-
-                    b.HasIndex("needsupdate");
-
-                    b.HasIndex("showid");
 
                     b.ToTable("Show");
                 });

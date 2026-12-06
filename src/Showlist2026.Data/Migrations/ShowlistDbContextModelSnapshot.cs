@@ -383,13 +383,7 @@ namespace Showlist2026.Data.Migrations
 
                     b.HasIndex("TypesId");
 
-                    b.HasIndex("Wanted");
-
                     b.HasIndex("WebNetworksId");
-
-                    b.HasIndex("needsupdate");
-
-                    b.HasIndex("showid");
 
                     b.ToTable("Show");
                 });
