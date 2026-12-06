@@ -982,7 +982,9 @@ namespace Showlist2026.Services
                 .Where(a => !string.IsNullOrEmpty(a.name) && !a.needsupdate
                     && a.updated != null && a.updated.CompareTo(cutoff24h) >= 0)
                 .OrderByDescending(a => a.updated)
-                .Include(a => a.Episodes)
+                // The home page only lists names/links; including Episodes pulled every episode
+                // of every show refreshed today (RefreshShows runs three times an hour).
+                .AsNoTracking()
                 .ToList();
 
 
@@ -2393,6 +2395,16 @@ namespace Showlist2026.Services
             return (matchedShowIds.Count, episodesMarked);
         }
 
+        // Win32 matching keeps the old SearchOption overload's pattern semantics ("*.*" also
+        // matches extensionless names); IgnoreInaccessible skips locked folders instead of throwing.
+        private static readonly EnumerationOptions RecursiveScanOptions = new()
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            MatchType = MatchType.Win32,
+            AttributesToSkip = 0
+        };
+
         public List<DuplicateFileEntry> FindDuplicateEpisodeFiles()
         {
             using var _db = _dbFactory.CreateDbContext();
@@ -2418,7 +2430,12 @@ namespace Showlist2026.Services
                         ".mkv", ".mp4", ".avi", ".wmv", ".mov", ".m4v", ".flv", ".webm", ".mpeg", ".mpg", ".ts", ".m2ts"
                     };
 
-                    files = Directory.GetFiles(tvdir.Name.Trim(), tvdir.Filter ?? "*.*", SearchOption.AllDirectories)
+                    // Blank filter means "everything" (as the scan job treats it): an empty
+                    // pattern matched no files, so the whole directory was silently skipped.
+                    // IgnoreInaccessible: one locked sub-folder (e.g. System Volume Information on
+                    // a drive root) used to throw and drop the entire directory from the check.
+                    var pattern = string.IsNullOrWhiteSpace(tvdir.Filter) ? "*.*" : tvdir.Filter.Trim();
+                    files = Directory.GetFiles(tvdir.Name.Trim(), pattern, RecursiveScanOptions)
                         .Select(f => new FileInfo(f))
                         .Where(fi => fi.Length > 0 && videoExtensions.Contains(fi.Extension))
                         .ToList();

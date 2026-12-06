@@ -23,6 +23,10 @@ public class EpisodeNameParserTests
     [InlineData("Show_Name_S03_E02.mkv", 3, 2)]
     [InlineData("Show.Name.Season.3.Episode.2.mkv", 3, 2)]
     [InlineData("Show Name - Season 10 Episode 05.mkv", 10, 5)]
+    // A resolution must not be read as NNxNN and shadow the real E05 / Part 2 marker.
+    [InlineData("Show.Name.E05.1920x1080.mkv", 1, 5)]
+    [InlineData("Show.Name.Part.2.1280x720.mkv", 1, 2)]
+    [InlineData("Show.Name.12x103.mkv", 12, 103)]
     public void ParseFirst_ReturnsExpectedSeasonEpisode(string fileName, long season, long episode)
     {
         var result = EpisodeNameParser.ParseFirst(fileName);
@@ -36,6 +40,7 @@ public class EpisodeNameParserTests
     [InlineData("RandomFile.mkv")]
     [InlineData("Show.Name.2019.mkv")] // pure 4-digit year token must not be mistaken for S/E
     [InlineData("NoNumbersHere.mkv")]
+    [InlineData("Show.Name.1920x1080.mkv")] // resolution, not season 1920 episode 1080
     public void ParseFirst_ReturnsNull_WhenNoRecognizedPattern(string fileName)
     {
         Assert.Null(EpisodeNameParser.ParseFirst(fileName));

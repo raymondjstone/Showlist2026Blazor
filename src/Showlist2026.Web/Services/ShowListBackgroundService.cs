@@ -1193,7 +1193,16 @@ namespace Showlist2026.Services
             DateTime oldest = DateTime.Now.AddDays(0 - daysOldToAllow);
             try
             {
-                var files = Directory.GetFiles(dirName, filter, SearchOption.AllDirectories).ToList();
+                // IgnoreInaccessible: one locked sub-folder (e.g. System Volume Information when a
+                // TV directory is a drive root) used to throw here and empty the whole scan.
+                // Win32 matching keeps the SearchOption overload's pattern semantics.
+                var files = Directory.GetFiles(dirName, filter, new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    IgnoreInaccessible = true,
+                    MatchType = MatchType.Win32,
+                    AttributesToSkip = 0
+                }).ToList();
                 foreach (var f in files)
                 {
                     // Per-file guard: a file moved/deleted/locked after the listing (e.g. by
@@ -1793,6 +1802,16 @@ namespace Showlist2026.Services
                             if (!Directory.Exists(aliasPath)) continue;
 
                             var realPath = Path.Combine(rootPath, realFolderName);
+
+                            // An alias that names the show's own folder (or differs only in case,
+                            // which is the same folder on Windows) would "merge" a folder into
+                            // itself - and with a season offset rename Season N down by the offset
+                            // on every run (every 10 minutes) until it hit Season 1.
+                            if (string.Equals(Path.GetFullPath(aliasPath), Path.GetFullPath(realPath), StringComparison.OrdinalIgnoreCase))
+                            {
+                                _logger.LogWarning("ResolveAliasFolders: Alias '{Alias}' is the show's own folder; skipping", alias.AliasName);
+                                continue;
+                            }
 
                             _logger.LogInformation("ResolveAliasFolders: Found alias folder '{Alias}' -> '{Real}' (season offset {Offset}) in {Dir}",
                                 alias.AliasName, realFolderName, alias.SeasonOffset, tvDir.Name);

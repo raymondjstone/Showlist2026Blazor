@@ -12,8 +12,10 @@ public static class EpisodeNameParser
     private static readonly Regex SeRangeRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]?[Ee](?<epStart>\d{1,4})\s*-\s*[Ee](?<epEnd>\d{1,4})");
     // "Season 3 Episode 2" / "Season.3.Episode.02"
     private static readonly Regex SeasonEpisodeWordsRegex = new(@"Season[ ._-]*(?<season>\d{1,4})[ ._-]*Episode[ ._-]*(?<episode>\d{1,4})", RegexOptions.IgnoreCase);
-    // 01x02
-    private static readonly Regex XRegex = new(@"(?<season>\d{1,4})[xX](?<episode>\d{1,4})");
+    // 01x02. Bounded by non-digits and capped at 2/3 digits so a resolution such as 1920x1080
+    // or 1280x720 is not read as season 1920 episode 1080 (which also blocked the E02/Part
+    // fallbacks below from ever running for that file).
+    private static readonly Regex XRegex = new(@"(?<!\d)(?<season>\d{1,2})[xX](?<episode>\d{1,3})(?!\d)");
     // Bare format: 102 = S1E02, 1202 = S12E02, delimited by . _ - or space
     private static readonly Regex BareRegex = new(@"(?<=[\.\-_ ])(?<season>\d{1,2})(?<episode>\d{2})(?=[\.\-_ ])");
     // No-season patterns: E02, E2 (no preceding S## or SE##)
