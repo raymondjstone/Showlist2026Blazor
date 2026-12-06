@@ -116,6 +116,8 @@ namespace Showlist2026.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AirDateOffset2");
+
                     b.HasIndex("showId");
 
                     b.ToTable("Episode");
@@ -381,7 +383,13 @@ namespace Showlist2026.Data.Migrations
 
                     b.HasIndex("TypesId");
 
+                    b.HasIndex("Wanted");
+
                     b.HasIndex("WebNetworksId");
+
+                    b.HasIndex("needsupdate");
+
+                    b.HasIndex("showid");
 
                     b.ToTable("Show");
                 });

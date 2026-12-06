@@ -32,6 +32,7 @@ namespace Showlist2026.Data.Migrations
     [ExcludeFromCodeCoverage] public partial class AddFriends { }
     [ExcludeFromCodeCoverage] public partial class AddSeasonOffsetToShowFolderAlias { }
     [ExcludeFromCodeCoverage] public partial class AddShowLinks { }
+    [ExcludeFromCodeCoverage] public partial class AddQueryIndexes { }
 
     [ExcludeFromCodeCoverage] partial class ShowlistDbContextModelSnapshot { }
 }
