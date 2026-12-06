@@ -1330,7 +1330,9 @@ namespace Showlist2026.Services
             var show = _db.Shows.Find((int)id);
             if (show != null)
             {
-                show.FolderName = foldername;
+                // Trim: a trailing space created "Show " folders on disk (copy/alias jobs use the
+                // name verbatim) and broke matching. Blank clears the override.
+                show.FolderName = string.IsNullOrWhiteSpace(foldername) ? null : foldername.Trim();
                 _db.Update(show);
                 await _db.SaveChangesAsync();
             }

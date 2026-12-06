@@ -1,6 +1,6 @@
 @page "/admin"
 @rendermode InteractiveServer
-@inject IShowListBackgroundService BackgroundService
+@inject IServiceScopeFactory ScopeFactory
 @inject IShowListAppService AppService
 @inject INotificationService NotificationService
 @inject IJSRuntime JS
@@ -237,6 +237,20 @@
     private ImportPathsPreview importPathsPreview;
     private (int showsMatched, int episodesMarked)? importPathsCommitResult;
 
+    // The background service holds one DbContext for its lifetime. Injected straight into this
+    // page it lived as long as the browser circuit, so every button press reused the same
+    // change tracker: entities (and any half-applied changes from a failed run) from earlier
+    // runs leaked into later ones and the tracker grew without bound. One scope per run, as
+    // Hangfire does for the scheduled runs.
+    private async Task<bool> WithBackgroundService(Func<IShowListBackgroundService, Task<bool>> operation)
+    {
+        await using var scope = ScopeFactory.CreateAsyncScope();
+        return await operation(scope.ServiceProvider.GetRequiredService<IShowListBackgroundService>());
+    }
+
+    private Task RunOperation(string name, Func<IShowListBackgroundService, Task<bool>> operation) =>
+        RunOperation(name, () => WithBackgroundService(operation));
+
     private async Task RunOperation(string name, Func<Task<bool>> operation)
     {
         isRunning = true;
@@ -262,22 +276,22 @@
     }
 
     private async Task RefreshNetworks() =>
-        await RunOperation("Refresh Networks", BackgroundService.RefreshNetworks);
+        await RunOperation("Refresh Networks", s => s.RefreshNetworks());
 
     private async Task RefreshShowBatch() =>
-        await RunOperation("Refresh Show Batch", BackgroundService.RefreshShowBatch);
+        await RunOperation("Refresh Show Batch", s => s.RefreshShowBatch());
 
     private async Task RefreshShows() =>
-        await RunOperation("Refresh Shows", BackgroundService.RefreshShows);
+        await RunOperation("Refresh Shows", s => s.RefreshShows());
 
     private async Task RefreshShowDates() =>
-        await RunOperation("Refresh Show Dates", BackgroundService.RefreshShowDates);
+        await RunOperation("Refresh Show Dates", s => s.RefreshShowDates());
 
     private async Task PopulateShowFolderNames() =>
-        await RunOperation("Populate Show Folder Names", BackgroundService.PopulateShowFolderNames);
+        await RunOperation("Populate Show Folder Names", s => s.PopulateShowFolderNames());
 
     private async Task BacklogPage() =>
-        await RunOperation("Backlog Page", BackgroundService.BacklogPage);
+        await RunOperation("Backlog Page", s => s.BacklogPage());
 
     private async Task RefreshShowPages()
     {
@@ -288,9 +302,12 @@
 
         try
         {
-            int max = BackgroundService.GetEstimatedPageMax();
-            if (max < 200) max = 200;
-            var result = await BackgroundService.RefreshShowPage(0, max);
+            var result = await WithBackgroundService(s =>
+            {
+                int max = s.GetEstimatedPageMax();
+                if (max < 200) max = 200;
+                return s.RefreshShowPage(0, max);
+            });
             statusMessage = result ? "Refresh Show Pages completed successfully." : "Refresh Show Pages did not complete - check the logs.";
             isError = !result;
         }
@@ -306,7 +323,7 @@
     }
 
     private async Task TestNotifications() =>
-        await RunOperation("Test Notifications", BackgroundService.Notificationtest);
+        await RunOperation("Test Notifications", s => s.Notificationtest());
 
     private async Task TestPushover() => await TestChannel("Pushover", NotificationService.TestPushoverAsync);
     private async Task TestDiscord() => await TestChannel("Discord", NotificationService.TestDiscordAsync);
@@ -400,7 +417,7 @@
     private string scanDirectory;
 
     private async Task RunFullDirectoryScan() =>
-        await RunOperation("Full Directory Scan", () => BackgroundService.ScanDirectoryFull(scanDirectory));
+        await RunOperation("Full Directory Scan", s => s.ScanDirectoryFull(scanDirectory));
 
     private List<Show> duplicateShows;
 

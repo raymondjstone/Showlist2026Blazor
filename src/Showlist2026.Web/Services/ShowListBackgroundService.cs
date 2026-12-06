@@ -1148,7 +1148,10 @@ namespace Showlist2026.Services
 
                     try
                     {
-                        var showFolderName = matchedShow.FolderName ?? matchedShow.DefaultFolderName;
+                        // Whitespace-only FolderName put the season folder straight into the friend's root.
+                        var showFolderName = string.IsNullOrWhiteSpace(matchedShow.FolderName)
+                            ? matchedShow.DefaultFolderName
+                            : matchedShow.FolderName.Trim();
                         // Capitalise season folder properly e.g. "season 3" -> "Season 3"
                         var seasonFolderName = System.Globalization.CultureInfo.CurrentCulture.TextInfo
                             .ToTitleCase(seasonDir);
@@ -1387,7 +1390,8 @@ namespace Showlist2026.Services
             var dirs = _db.TVDirectories
                 .Where(d => d.DaysToScan != 0)
                 .OrderByDescending(d =>d.MinFileSize)
-                .ThenByDescending(d=>d.DaysToScan);
+                .ThenByDescending(d=>d.DaysToScan)
+                .ToList(); // materialise: don't hold a DataReader open across the directory scans
 
             List<FileInfo> filesToScan = new List<FileInfo>();
             try
@@ -1417,6 +1421,11 @@ namespace Showlist2026.Services
             var episodesByShow = BuildEpisodeLookup(RelevantShowIds(UserShows, FolderAliases));
             var touchFilesByName = LoadTouchFilesByName(filesToScan.Select(f => f.Name));
             var existingFolderNames = LoadTouchFolderNames();
+
+            // Sent only after SaveChanges succeeds: sending inside the loop meant a failed save
+            // (or friend copy) left the episodes unwatched, so the same "new episode" messages
+            // went out again every 10 minutes until the save worked.
+            var pendingNotifications = new List<(string title, string message, string showName)>();
 
             int filenum = 0;
             foreach (var f in filesToScan)
@@ -1505,14 +1514,7 @@ namespace Showlist2026.Services
 
                                 string Titletxt = $"{@show.FolderName??show.name}";
                                 string Messagetxt = $"{@episode.EpNumberFormatted} {@episode.name}";
-                                try
-                                {
-                                    await _notifications.SendAsync(Titletxt, Messagetxt);
-                                }
-                                catch (Exception e)
-                                {
-                                    _logger.LogWarning(e, "Failed to send download notification for {ShowName}", show.name);
-                                }
+                                pendingNotifications.Add((Titletxt, Messagetxt, show.name));
                                 try
                                 {
                                     //This will set the episode to being watched
@@ -1555,6 +1557,18 @@ namespace Showlist2026.Services
 
             await _db.SaveChangesAsync();
 
+            foreach (var (title, message, showName) in pendingNotifications)
+            {
+                try
+                {
+                    await _notifications.SendAsync(title, message);
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e, "Failed to send download notification for {ShowName}", showName);
+                }
+            }
+
             return true;
         }
 
@@ -1574,6 +1588,11 @@ namespace Showlist2026.Services
             var existingFolderNames = LoadTouchFolderNames();
 
             var filesToScan = await Dirlist(directory.Trim(), -1, "*.*", 0);
+
+            // A full scan of an archive can mark hundreds of episodes at once; one notification
+            // per episode flooded every channel (Pushover caps monthly messages), so send a
+            // single summary after the save instead.
+            int newlyMarked = 0;
 
             int filenum = 0;
             foreach (var f in filesToScan)
@@ -1644,16 +1663,7 @@ namespace Showlist2026.Services
 
                             if (episode != null && !alreadyWatched)
                             {
-                                string Titletxt = $"{@show.FolderName ?? show.name}";
-                                string Messagetxt = $"{@episode.EpNumberFormatted} {@episode.name}";
-                                try
-                                {
-                                    await _notifications.SendAsync(Titletxt, Messagetxt);
-                                }
-                                catch (Exception e)
-                                {
-                                    _logger.LogWarning(e, "Failed to send download notification for {ShowName}", show.name);
-                                }
+                                newlyMarked++;
                                 try
                                 {
                                     episode.Watched = true;
@@ -1689,6 +1699,19 @@ namespace Showlist2026.Services
             }
 
             await _db.SaveChangesAsync();
+
+            if (newlyMarked > 0)
+            {
+                try
+                {
+                    await _notifications.SendAsync("Full directory scan",
+                        $"{newlyMarked} episode(s) marked as downloaded in {directory.Trim()}");
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e, "Failed to send full-scan summary notification");
+                }
+            }
 
             return true;
         }
@@ -1797,7 +1820,9 @@ namespace Showlist2026.Services
                     {
                         try
                         {
-                            var realFolderName = alias.Show!.FolderName ?? alias.Show.DefaultFolderName;
+                            var realFolderName = string.IsNullOrWhiteSpace(alias.Show!.FolderName)
+                                ? alias.Show.DefaultFolderName
+                                : alias.Show.FolderName.Trim();
                             if (string.IsNullOrEmpty(realFolderName)) continue;
 
                             var aliasPath = Path.Combine(rootPath, alias.AliasName);

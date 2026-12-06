@@ -203,6 +203,37 @@ public class ShowListBackgroundServiceMoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ScanDirectoryFull_SendsOneSummaryNotification_NotOnePerEpisode()
+    {
+        var scanDir = Path.Combine(_tempRoot, "ScanMany");
+        var showFolder = Path.Combine(scanDir, "My.Show", "Season 1");
+        Directory.CreateDirectory(showFolder);
+        for (int i = 1; i <= 3; i++)
+            File.WriteAllBytes(Path.Combine(showFolder, $"My.Show.S01E0{i}.mkv"), new byte[10]);
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("My Show", wanted: true, folderName: "My.Show");
+            for (int i = 1; i <= 3; i++)
+                TestData.NewEpisode(show, 1, i, DateTimeOffset.UtcNow.AddDays(-1));
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        var notifications = new FakeNotificationService();
+        using (var ctx = db.CreateContext())
+        {
+            Assert.True(await TestFactory.CreateBackgroundService(ctx, notifications: notifications).ScanDirectoryFull(scanDir));
+        }
+
+        var sent = Assert.Single(notifications.Sent);
+        Assert.Contains("3 episode", sent.Message);
+        using var verify = db.CreateContext();
+        Assert.All(verify.Episodes.ToList(), e => Assert.True(e.Watched));
+    }
+
+    [Fact]
     public async Task ScanDirectoryFull_MatchesEpisodeAndMarksWatched()
     {
         var scanDir = Path.Combine(_tempRoot, "ScanMe");

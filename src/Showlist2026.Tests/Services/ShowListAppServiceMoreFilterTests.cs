@@ -213,6 +213,27 @@ public class ShowListAppServiceMoreFilterTests
         Assert.Equal("Custom.Folder.Name", verify.Shows.Find(showId)!.FolderName);
     }
 
+    [Theory]
+    [InlineData("  My Folder  ", "My Folder")]
+    [InlineData("   ", null)]
+    public async Task SetFolderName_TrimsAndClearsBlank(string input, string? expected)
+    {
+        using var db = new TestDb();
+        int showId;
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Show", folderName: "Old");
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        await TestFactory.CreateAppService(db).SetFolderName(showId, input);
+
+        using var verify = db.CreateContext();
+        Assert.Equal(expected, verify.Shows.Find(showId)!.FolderName);
+    }
+
     [Fact]
     public async Task TVSiteUpdate_CreatesNewSite_WhenIdIsZero()
     {
