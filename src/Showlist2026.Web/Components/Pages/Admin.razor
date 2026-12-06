@@ -247,7 +247,7 @@
         try
         {
             var result = await operation();
-            statusMessage = $"{name} completed successfully.";
+            statusMessage = result ? $"{name} completed successfully." : $"{name} did not complete - check the logs.";
             isError = !result;
         }
         catch (Exception ex)
@@ -291,7 +291,7 @@
             int max = BackgroundService.GetEstimatedPageMax();
             if (max < 200) max = 200;
             var result = await BackgroundService.RefreshShowPage(0, max);
-            statusMessage = "Refresh Show Pages completed successfully.";
+            statusMessage = result ? "Refresh Show Pages completed successfully." : "Refresh Show Pages did not complete - check the logs.";
             isError = !result;
         }
         catch (Exception ex)

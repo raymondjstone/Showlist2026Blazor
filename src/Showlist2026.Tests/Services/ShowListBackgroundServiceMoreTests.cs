@@ -95,9 +95,7 @@ public class ShowListBackgroundServiceMoreTests : IDisposable
     [Fact]
     public async Task PopulateShowFolderNames_FindsFolderMatchingDefaultNamePlusNetworkCountryCode()
     {
-        // networklist/webnetworklist are loaded as ALL networks/web-networks in the DB (not
-        // specifically the show's own), and every country code among them is tried as a
-        // "Name XX" suffix - so a matching Network need not be assigned to the show at all.
+        // The show's own network country code is tried as a "Name XX" suffix.
         var rootfolder = _tempRoot + Path.DirectorySeparatorChar;
         Directory.CreateDirectory(Path.Combine(_tempRoot, "My Show US"));
 
@@ -107,6 +105,7 @@ public class ShowListBackgroundServiceMoreTests : IDisposable
         {
             var show = TestData.NewShow("My Show", wanted: true);
             var network = TestData.NewNetwork("Some Network", country: TestData.NewCountry("US"));
+            show.Networks = network;
             ctx.Shows.Add(show);
             ctx.Networks.Add(network);
             ctx.SaveChanges();
@@ -135,6 +134,7 @@ public class ShowListBackgroundServiceMoreTests : IDisposable
         {
             var show = TestData.NewShow("My Show", wanted: true);
             var webNetwork = TestData.NewWebNetwork("Some Web Network", country: TestData.NewCountry("GB"));
+            show.WebNetworks = webNetwork;
             ctx.Shows.Add(show);
             ctx.WebNetworks.Add(webNetwork);
             ctx.SaveChanges();

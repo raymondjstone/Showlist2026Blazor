@@ -236,8 +236,14 @@
             rangeEnd = weekStart.AddDays(7);
         }
 
-        int daysMinus = (int)(rangeStart - DateTimeOffset.UtcNow).TotalDays;
-        int daysPlus = (int)(rangeEnd - DateTimeOffset.UtcNow).TotalDays;
+        // Round outward (a plain (int) cast truncates toward zero, which cut the window to
+        // "now's time-of-day" on the first and last day - e.g. dropping Monday-morning and
+        // Sunday-evening episodes from the week view), plus a day of padding because the
+        // query filters on the stored air date while days are grouped by the timezone-
+        // adjusted AiringTime. Only days in view are rendered, so extra rows are harmless.
+        var now = DateTimeOffset.UtcNow;
+        int daysMinus = (int)Math.Floor((rangeStart - now).TotalDays) - 1;
+        int daysPlus = (int)Math.Ceiling((rangeEnd - now).TotalDays) + 1;
 
         episodes = AppService.AiringAroundNowForUser(daysMinus, daysPlus, includeWatched: true);
 

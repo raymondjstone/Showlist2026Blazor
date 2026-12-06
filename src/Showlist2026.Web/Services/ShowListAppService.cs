@@ -1412,6 +1412,8 @@ namespace Showlist2026.Services
             {
                 return null;
             }
+            if (results?.Channel?.Item == null)
+                return results;
             bool moretocome = false;
             int itemsperpass = 100;
             if (results.Channel.Item.Count() > 99)
@@ -1430,6 +1432,10 @@ namespace Showlist2026.Services
                     passResults = await url2.GetJsonAsync<NzBplanetJSON>();
                 }
                 catch (FlurlHttpException)
+                {
+                    break;
+                }
+                if (passResults?.Channel?.Item == null)
                 {
                     break;
                 }
@@ -1625,6 +1631,9 @@ namespace Showlist2026.Services
                 }
             }
 
+            if (page < 1) page = 1;
+            if (pageSize < 1) pageSize = 50;
+
             // Get total count from lean query
             var totalCount = query.Count();
 
@@ -1800,8 +1809,8 @@ namespace Showlist2026.Services
 
             int imported = 0;
 
-            // Import show selections
-            foreach (var sel in import.ShowSelections)
+            // Import show selections (either section may be missing from a hand-edited file)
+            foreach (var sel in import.ShowSelections ?? new())
             {
                 var show = _db.Shows.FirstOrDefault(s => s.showid == sel.TvMazeShowId);
                 if (show == null) continue;
@@ -1819,7 +1828,7 @@ namespace Showlist2026.Services
             }
 
             // Import watched episodes
-            foreach (var watched in import.WatchedEpisodes)
+            foreach (var watched in import.WatchedEpisodes ?? new())
             {
                 var show = _db.Shows.FirstOrDefault(s => s.showid == watched.TvMazeShowId);
                 if (show == null) continue;
@@ -2086,7 +2095,7 @@ namespace Showlist2026.Services
             var shows = _db.Shows.Where(s => s.Wanted != null).ToList();
             foreach (var s in shows)
             {
-                sb.AppendLine($"ShowSelection,{s.showid},\"{s.name?.Replace("\"", "\"\"")}\",,,{s.Wanted},{s.FolderName}");
+                sb.AppendLine($"ShowSelection,{s.showid},\"{s.name?.Replace("\"", "\"\"")}\",,,{s.Wanted},\"{s.FolderName?.Replace("\"", "\"\"")}\"");
             }
 
             var watched = _db.Episodes
@@ -2814,7 +2823,7 @@ namespace Showlist2026.Services
 
                     // Extract episode code from title
                     string? episodeCode = null;
-                    var epMatch = Regex.Match(title, @"S(\d{1,2})E(\d{1,2})", RegexOptions.IgnoreCase);
+                    var epMatch = Regex.Match(title, @"S(\d{1,2})E(\d{1,3})(?!\d)", RegexOptions.IgnoreCase);
                     if (epMatch.Success)
                     {
                         var season = int.Parse(epMatch.Groups[1].Value);
@@ -2823,7 +2832,7 @@ namespace Showlist2026.Services
                     }
                     else
                     {
-                        var altMatch = Regex.Match(title, @"(\d{1,2})x(\d{2})", RegexOptions.IgnoreCase);
+                        var altMatch = Regex.Match(title, @"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)", RegexOptions.IgnoreCase);
                         if (altMatch.Success)
                         {
                             var season = int.Parse(altMatch.Groups[1].Value);
@@ -2866,8 +2875,8 @@ namespace Showlist2026.Services
             // Build episode code patterns - match S01E01, S1E1, 1x01, etc.
             var episodePatterns = new[]
             {
-                @"S(\d{1,2})E(\d{1,2})",      // S01E01, S1E1
-                @"(\d{1,2})x(\d{2})",          // 1x01, 01x01
+                @"S(\d{1,2})E(\d{1,3})(?!\d)",          // S01E01, S1E1 (no truncating S01E123 to S01E12)
+                @"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)",     // 1x01, 01x01
                 @"Season\s*(\d{1,2})\s*Episode\s*(\d{1,2})", // Season 1 Episode 1
             };
 
@@ -3415,7 +3424,7 @@ namespace Showlist2026.Services
 
                     // Extract episode code from title
                     string? episodeCode = null;
-                    var epMatch = Regex.Match(title, @"S(\d{1,2})E(\d{1,2})", RegexOptions.IgnoreCase);
+                    var epMatch = Regex.Match(title, @"S(\d{1,2})E(\d{1,3})(?!\d)", RegexOptions.IgnoreCase);
                     if (epMatch.Success)
                     {
                         var season = int.Parse(epMatch.Groups[1].Value);
@@ -3424,7 +3433,7 @@ namespace Showlist2026.Services
                     }
                     else
                     {
-                        var altMatch = Regex.Match(title, @"(\d{1,2})x(\d{2})", RegexOptions.IgnoreCase);
+                        var altMatch = Regex.Match(title, @"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)", RegexOptions.IgnoreCase);
                         if (altMatch.Success)
                         {
                             var season = int.Parse(altMatch.Groups[1].Value);
@@ -3531,7 +3540,19 @@ namespace Showlist2026.Services
 
             foreach (var scanRoot in rootPaths)
             {
-                foreach (var dir in Directory.GetDirectories(scanRoot))
+                string[] subDirs;
+                try
+                {
+                    subDirs = Directory.GetDirectories(scanRoot);
+                }
+                catch (Exception ex)
+                {
+                    // One unreadable root (permissions, disconnected share) shouldn't fail the lookup.
+                    _logger.LogWarning(ex, "FindExistingFolders: cannot list {Root}", scanRoot);
+                    continue;
+                }
+
+                foreach (var dir in subDirs)
                 {
                     var folderName = Path.GetFileName(dir);
                     if (folderName == null || !namesToMatch.Contains(folderName))
@@ -3749,6 +3770,7 @@ namespace Showlist2026.Services
             using var _db = _dbFactory.CreateDbContext();
             int predId = (int)predecessorShowId;
             int succId = (int)successorShowId;
+            if (predId == succId) return; // a show can't precede itself
 
             bool exists = _db.ShowLinks.Any(sl =>
                 (sl.PredecessorShowId == predId && sl.SuccessorShowId == succId) ||

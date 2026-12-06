@@ -114,7 +114,8 @@ public class AdminPageTests : BlazorTestBase
         var cut = Render<Admin>();
         cut.FindAll("button.btn-warning").First(b => b.TextContent.Contains("Backlog Page")).Click();
 
-        Assert.Contains("Backlog Page completed successfully", cut.Markup);
+        Assert.Contains("Backlog Page did not complete", cut.Markup);
+        Assert.DoesNotContain("Backlog Page completed successfully", cut.Markup);
         Assert.Contains("alert-danger", cut.Markup);
     }
 

@@ -25,6 +25,29 @@ public class CalendarPageTests : BlazorTestBase
     }
 
     [Fact]
+    public void WeekView_IncludesEpisodesAtTheVeryStartAndEndOfTheWeek()
+    {
+        // Regression: the query window was truncated to "now's time of day" on the first and
+        // last day, so early-Monday and late-Sunday episodes were missing from the week view.
+        var today = DateTime.Now.Date;
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        using (var ctx = Db.CreateContext())
+        {
+            var early = TestData.NewShow("Early Monday Show", wanted: true);
+            TestData.NewEpisode(early, 1, 1, new DateTimeOffset(monday.AddMinutes(30)));
+            var late = TestData.NewShow("Late Sunday Show", wanted: true);
+            TestData.NewEpisode(late, 1, 1, new DateTimeOffset(monday.AddDays(7).AddMinutes(-30)));
+            ctx.Shows.AddRange(early, late);
+            ctx.SaveChanges();
+        }
+
+        var cut = Render<Calendar>();
+
+        Assert.Contains("Early Monday Show", cut.Markup);
+        Assert.Contains("Late Sunday Show", cut.Markup);
+    }
+
+    [Fact]
     public void SwitchingToMonthView_RendersMonthGrid()
     {
         var cut = Render<Calendar>();

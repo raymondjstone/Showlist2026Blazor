@@ -7,7 +7,11 @@
 
 <PageTitle>@(show?.name ?? "Show")</PageTitle>
 
-@if (show == null)
+@if (showNotFound)
+{
+    <div class="alert alert-warning mt-4">Show not found.</div>
+}
+else if (show == null)
 {
     <div class="text-center mt-5">
         <div class="spinner-border" role="status">
@@ -633,6 +637,8 @@ else
     [Parameter] public long ShowId { get; set; }
 
     private Show show;
+    private bool showNotFound;
+    private long? loadedShowId;
     private List<Show> showWithSameName = new();
     private List<List<Episode>> Tabs = new();
     private Episode nextEpisode;
@@ -728,7 +734,22 @@ else
 
     private async Task LoadData()
     {
+        // The component instance is reused when navigating between shows (similar shows,
+        // linked shows, same-name list), so reset per-show UI state when the id changes -
+        // otherwise e.g. the previous show's "S5" tab stays selected and no season shows.
+        if (loadedShowId != ShowId)
+        {
+            loadedShowId = ShowId;
+            activeSeasonTab = null;
+            crawlSummary = null;
+            showFolderModal = false;
+            showAliasInput = false;
+            CancelLinkInput();
+        }
+
         show = AppService.ShowPageData(ShowId);
+        showNotFound = show == null;
+        if (show == null) return;
         TvSites = AppService.TvSites();
 
         ShowFilter = new EpFilter(TvSites);

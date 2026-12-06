@@ -22,6 +22,41 @@ public class ShowDetailPageTests : BlazorTestBase
     }
 
     [Fact]
+    public void ShowsNotFoundMessage_InsteadOfCrashing_WhenShowDoesNotExist()
+    {
+        var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, 987654));
+
+        Assert.Contains("Show not found", cut.Markup);
+    }
+
+    [Fact]
+    public void NavigatingToAnotherShow_ResetsTheActiveSeasonTab()
+    {
+        int threeSeasonId, oneSeasonId;
+        using (var ctx = Db.CreateContext())
+        {
+            var a = TestData.NewShow("Three Seasons", wanted: true);
+            TestData.NewEpisode(a, 1, 1, DateTimeOffset.UtcNow.AddDays(-300));
+            TestData.NewEpisode(a, 3, 1, DateTimeOffset.UtcNow.AddDays(-30));
+            var b = TestData.NewShow("One Season", wanted: true);
+            TestData.NewEpisode(b, 1, 1, DateTimeOffset.UtcNow.AddDays(-10));
+            ctx.Shows.AddRange(a, b);
+            ctx.SaveChanges();
+            threeSeasonId = a.Id;
+            oneSeasonId = b.Id;
+        }
+
+        var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, threeSeasonId));
+        Assert.Contains("id=\"S3\"", cut.Markup);
+
+        // Same component instance, new route parameter - as when following a similar-show link.
+        cut.Render(p => p.Add(c => c.ShowId, oneSeasonId));
+
+        Assert.Contains("One Season", cut.Markup);
+        Assert.Contains("id=\"S1\"", cut.Markup);
+    }
+
+    [Fact]
     public void RendersShow_WithSeasonTabsAndNextEpisode()
     {
         var showId = SeedShowWithEpisodes();

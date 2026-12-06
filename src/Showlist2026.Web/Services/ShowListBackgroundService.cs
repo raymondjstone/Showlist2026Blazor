@@ -122,9 +122,12 @@ namespace Showlist2026.Services
         public async Task<bool> RefreshShowEpisodes(Show show)
         {
             List<EpisodeData> eps= new List<EpisodeData>();
+            // Always request specials - the cull below deletes any stored episode missing from
+            // the response, so a fetch without specials would wipe them (and their watched state).
+            var episodesUrl = $"{_options.TvMazeBaseUrl}/shows/" + show.showid.ToString() + "/episodes?specials=1";
             try
             {
-                eps = await ($"{_options.TvMazeBaseUrl}/shows/" + show.showid.ToString()+ "/episodes?specials=1").GetJsonAsync<List<EpisodeData>>();
+                eps = await episodesUrl.GetJsonAsync<List<EpisodeData>>();
             }
             catch (Exception e)
             {
@@ -134,8 +137,7 @@ namespace Showlist2026.Services
 
                     try
                     {
-                        eps = await ($"{_options.TvMazeBaseUrl}/shows/" + show.showid.ToString() + "/episodes")
-                            .GetJsonAsync<List<EpisodeData>>();
+                        eps = await episodesUrl.GetJsonAsync<List<EpisodeData>>();
                     }
                     catch (Exception retryEx)
                     {
@@ -166,9 +168,32 @@ namespace Showlist2026.Services
                 }
             }
 
-            foreach (Episode xe in showstodelete)
+            if (showstodelete.Count > 0)
             {
-                 show.Episodes.Remove(xe);
+                // Episode.show is an optional FK, so merely removing from show.Episodes would just
+                // null showId and leave an orphaned row behind. Delete the rows outright, first
+                // detaching any TouchFiles that point at them (the FK has no cascade).
+                var deleteIds = showstodelete.Where(x => x.Id != 0).Select(x => x.Id).ToList();
+                if (deleteIds.Count > 0)
+                {
+                    var touchFiles = _db.TouchFiles
+                        .Where(t => t.Episode != null && deleteIds.Contains(t.Episode.Id))
+                        .ToList();
+                    foreach (var t in touchFiles)
+                    {
+                        // Null the FK itself: the navigation may not be loaded, in which
+                        // case assigning null to it would not register as a change.
+                        t.Episode = null;
+                        _db.Entry(t).Property("EpisodeId").CurrentValue = null;
+                    }
+                }
+
+                foreach (Episode xe in showstodelete)
+                {
+                    show.Episodes.Remove(xe);
+                    if (_db.Entry(xe).State != EntityState.Detached)
+                        _db.Remove(xe);
+                }
             }
 
             foreach (EpisodeData e in eps)
@@ -420,7 +445,8 @@ namespace Showlist2026.Services
                             wnw = new WebNetwork()
                             {
                                 webid = su.WebChannel.Id, name = su.WebChannel.Name,
-                                timezone = su.WebChannel.Country.Timezone, country = c,
+                                timezone = su.WebChannel.Country.Timezone,
+                                country = GetOrAddCountry(countrylist, su.WebChannel.Country),
                                 tz = getTimezone(timezonelist, su.WebChannel.Country.Code)
                             };
                             webnetworklist.Add(wnw);
@@ -551,10 +577,12 @@ namespace Showlist2026.Services
 
                         if (s.needsupdate)
                         {
-                            // Remove old genres to prevent duplicates (skip for new shows)
-                            if (!isNewShow && s.Genres != null && s.Genres.Any())
+                            // Remove genres the show no longer has (skip for new shows). Genres that are
+                            // still present were reused into thisgenre above and must NOT be removed:
+                            // EF keeps a Deleted entity deleted even when re-assigned to s.Genres.
+                            if (!isNewShow)
                             {
-                                _db.Genres.RemoveRange(s.Genres);
+                                RemoveDroppedGenres(s, thisgenre);
                             }
 
                             s.name = su.Name;
@@ -728,7 +756,7 @@ namespace Showlist2026.Services
                                     webid = su.WebChannel.Id,
                                     name = su.WebChannel.Name,
                                     timezone = su.WebChannel.Country.Timezone,
-                                    country = c,
+                                    country = GetOrAddCountry(countrylist, su.WebChannel.Country),
                                     tz = t1
 
                                 };
@@ -812,11 +840,9 @@ namespace Showlist2026.Services
 
                             if (s.needsupdate)
                             {
-                                // Remove old genres to prevent duplicates
-                                if (s.Genres != null && s.Genres.Any())
-                                {
-                                    _db.Genres.RemoveRange(s.Genres);
-                                }
+                                // Remove only genres the show no longer has; unchanged ones were reused
+                                // into thisgenre and deleting them would strip the show's genres.
+                                RemoveDroppedGenres(s, thisgenre);
 
                                 s.name = su.Name;
                                 s.status = su.Status;
@@ -892,78 +918,26 @@ namespace Showlist2026.Services
                     .Include(s => s.WebNetworks.country)
                     .ToList();
 
-                List<Timezone> timezonelist = _db.Timezones.ToList();
-                List<Language> languagelist = _db.Languages.ToList();
-                List<Network> networklist = _db.Networks.ToList();
-                List<WebNetwork> webnetworklist = _db.WebNetworks.ToList();
-                List<Country> countrylist = _db.Countrys.ToList();
-
                 string rootfolder = _options.TvNameListPath;
 
                 foreach (Show s in slist.Where(sh => sh.Wanted == true).OrderByDescending(s => s.updated))
                 {
-                    Console.WriteLine($"{s.name}  - {s.DefaultFolderName}");
-                    string foundname = null;
+                    // Candidates in priority order. Only the show's OWN network/web-network
+                    // country codes are tried - trying every country in the DB meant e.g. both
+                    // "Ghosts" (US) and "Ghosts" (GB) could be assigned whichever folder came last.
+                    var candidates = new List<string>();
+                    var netCode = s.Networks?.country?.code;
+                    var webCode = s.WebNetworks?.country?.code;
+                    if (IsRealCountryCode(netCode))
+                        candidates.Add($"{s.DefaultFolderName} {netCode}");
+                    if (IsRealCountryCode(webCode))
+                        candidates.Add($"{s.DefaultFolderName} {webCode}");
+                    if (s.ShowStart.Year > 1960)
+                        candidates.Add($"{s.DefaultFolderName} {s.ShowStart.Year}");
+                    candidates.Add(s.DefaultFolderName);
 
-                    if (networklist.Any())
-                    {
-                        foreach (var n in networklist)
-                        {
-                            if (n.country != null)
-                            {
-                                if (!String.IsNullOrEmpty(n.country.code))
-                                {
-                                    var attemptedname = $"{s.DefaultFolderName} {n.country.code}";
-                                    Console.WriteLine($"{@rootfolder}{@attemptedname}");
-                                    if (Directory.Exists($"{@rootfolder}{@attemptedname}"))
-                                    {
-                                        foundname = attemptedname;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (foundname == null && s.ShowStart.Year > 1960)
-                    {
-                        var attemptedname = $"{s.DefaultFolderName} {s.ShowStart.Year}";
-                        Console.WriteLine($"{@rootfolder}{@attemptedname}");
-                        if (Directory.Exists($"{@rootfolder}{@attemptedname}"))
-                        {
-                             foundname = attemptedname;
-                        }
-                    }
-
-                    if (webnetworklist.Any())
-                    {
-                        foreach (var n in webnetworklist)
-                        {
-                            if (n.country != null)
-                            {
-                                if (!String.IsNullOrEmpty(n.country.code))
-                                {
-                                    var attemptedname = $"{s.DefaultFolderName} {n.country.code}";
-                                    Console.WriteLine($"{@rootfolder}{@attemptedname}");
-                                    if (Directory.Exists($"{@rootfolder}{@attemptedname}"))
-                                    {
-                                        foundname = attemptedname;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-
-
-                    if (foundname == null)
-                    {
-                        var attemptedname = $"{s.DefaultFolderName}";
-                        Console.WriteLine($"{@rootfolder}{@attemptedname}");
-                        if (Directory.Exists($"{@rootfolder}{@attemptedname}"))
-                        {
-                            foundname = attemptedname;
-                        }
-                    }
+                    string foundname = candidates.FirstOrDefault(c =>
+                        !string.IsNullOrEmpty(c) && Directory.Exists(Path.Combine(rootfolder, c)));
 
                     if (!String.IsNullOrEmpty(foundname))
                     {
@@ -1172,7 +1146,7 @@ namespace Showlist2026.Services
         /// </returns>
         private (Show? matchedShow, Episode? matchedEpisode, Show? directShow, (long season, long episode)? parsed)
             ResolveShowEpisode(string showdir, string fileName, List<Show> userShows, List<ShowFolderAlias> aliases,
-                Dictionary<int, Dictionary<(long season, long number), Episode>> episodesByShow)
+                Dictionary<int, Dictionary<(long season, long number), Episode>> episodesByShow, string? seasonDir = null)
         {
             var key = showdir.ToLower().Trim();
 
@@ -1188,6 +1162,27 @@ namespace Showlist2026.Services
 
             var season = parsed.Value.season;
             var ep = parsed.Value.episode;
+
+            // 0) Merged continuation folder: ResolveAliasFolders renames an alias's "Season N"
+            //    folder to "Season {N - offset}" under the real show's folder but leaves the
+            //    file names alone, so a file named S03E01 can sit in "Season 1". When the season
+            //    folder disagrees with the file name by exactly one of the show's alias offsets,
+            //    the folder's season is the right one. Checked before (1) so the file can't be
+            //    matched to the show's own, unrelated S03E01.
+            if (directShow != null && seasonDir != null)
+            {
+                var folderMatch = SeasonFolderRegex.Match(seasonDir.Trim());
+                if (folderMatch.Success
+                    && long.TryParse(folderMatch.Groups["num"].Value, out var folderSeason)
+                    && folderSeason != season
+                    && aliases.Any(a => a.ShowId == directShow.Id && a.SeasonOffset != 0
+                                        && season - a.SeasonOffset == folderSeason)
+                    && episodesByShow.TryGetValue(directShow.Id, out var mergedEps)
+                    && mergedEps.TryGetValue((folderSeason, ep), out var mergedEp))
+                {
+                    return (directShow, mergedEp, directShow, parsed);
+                }
+            }
 
             // 1) Direct show at the parsed season wins.
             if (directShow != null
@@ -1297,7 +1292,8 @@ namespace Showlist2026.Services
             {
                 foreach (var tvdir in dirs)
                 {
-                    var _dirlist = await Dirlist(@tvdir.Name.Trim(), tvdir.DaysToScan, tvdir.Filter, tvdir.MinFileSize);
+                    var _dirlist = await Dirlist(@tvdir.Name.Trim(), tvdir.DaysToScan,
+                        string.IsNullOrWhiteSpace(tvdir.Filter) ? "*.*" : tvdir.Filter, tvdir.MinFileSize);
                     filesToScan.AddRange(_dirlist);
                 }
             }
@@ -1357,7 +1353,7 @@ namespace Showlist2026.Services
                         String seasondir = dirsplit.Last().ToLower();
 
                         var (matchedShow, matchedEpisode, directShow, parsed) =
-                            ResolveShowEpisode(showdir, fileinfo.Name, UserShows, FolderAliases, episodesByShow);
+                            ResolveShowEpisode(showdir, fileinfo.Name, UserShows, FolderAliases, episodesByShow, seasondir);
                         show = matchedShow;
                         episode = matchedEpisode;
 
@@ -1513,7 +1509,7 @@ namespace Showlist2026.Services
                         String seasondir = dirsplit.Last().ToLower();
 
                         var (matchedShow, matchedEpisode, _, _) =
-                            ResolveShowEpisode(showdir, fileinfo.Name, UserShows, FolderAliases, episodesByShow);
+                            ResolveShowEpisode(showdir, fileinfo.Name, UserShows, FolderAliases, episodesByShow, seasondir);
                         show = matchedShow;
                         episode = matchedEpisode;
 
@@ -1589,6 +1585,37 @@ namespace Showlist2026.Services
             // than silently iterating and doing nothing.
             await Task.CompletedTask;
             return true;
+        }
+
+        /// <summary>
+        /// Deletes the show's existing Genre rows that are not part of <paramref name="keep"/>
+        /// (the genre list being assigned from the latest TVMaze data).
+        /// </summary>
+        private void RemoveDroppedGenres(Show s, List<Genre> keep)
+        {
+            if (s.Genres == null || s.Genres.Count == 0) return;
+            var dropped = s.Genres.Where(g => !keep.Contains(g)).ToList();
+            if (dropped.Count > 0)
+                _db.Genres.RemoveRange(dropped);
+        }
+
+        /// <summary>True for a usable country code (not empty and not the "??" placeholder).</summary>
+        private static bool IsRealCountryCode(string? code) =>
+            !string.IsNullOrEmpty(code) && code != "??";
+
+        /// <summary>
+        /// Finds the Country for a TVMaze country by code, creating (and caching) one if needed.
+        /// Used so a web channel gets its own country rather than the broadcast network's.
+        /// </summary>
+        private static Country GetOrAddCountry(List<Country> countrylist, TVMaze.TVMazePage.Country tvc)
+        {
+            var c = countrylist.FirstOrDefault(a => a.code == tvc.Code);
+            if (c == null)
+            {
+                c = new Country() { code = tvc.Code, name = tvc.Name };
+                countrylist.Add(c);
+            }
+            return c;
         }
 
         private Timezone getTimezone(List<Timezone> timezonelist, string countrycode)
@@ -1689,7 +1716,7 @@ namespace Showlist2026.Services
             }
         }
 
-        private static readonly Regex SeasonFolderRegex = new(@"^(?<prefix>[Ss]eason)\s*(?<num>\d+)$");
+        private static readonly Regex SeasonFolderRegex = new(@"^(?<prefix>[Ss]eason)\s*(?<num>\d+)$", RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Recursively moves all contents from source into destination, then removes the empty source directory.
