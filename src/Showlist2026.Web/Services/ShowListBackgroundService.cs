@@ -281,6 +281,9 @@ namespace Showlist2026.Services
                     dbe.runtime = e.Runtime?.ToString();
                     try
                     {
+                        // Clear first: when TVMaze drops an episode's date (postponed to TBA) the
+                        // old date used to survive, keeping it on the calendar / airing lists.
+                        dbe.AirDateOffset2 = null;
                         if (!string.IsNullOrEmpty(dbe.airdate))
                         {
                             dbe.AirDateOffset2 = DateTimeOffset.Parse(dbe.airdate);

@@ -286,6 +286,34 @@ public class ShowListAppServiceFileSystemTests : IDisposable
     }
 
     [Fact]
+    public void GetStorageDashboard_PrefersTheWantedShow_OverAnEarlierSameNamedOne()
+    {
+        // Regression: the first show in DB order claimed the folder, so an older, unfollowed
+        // show of the same name took the folder from the one you actually track.
+        using var db = new TestDb();
+        var tvDir = Path.Combine(_tempRoot, "TvDir");
+        Directory.CreateDirectory(Path.Combine(tvDir, "Doctor Who"));
+        File.WriteAllBytes(Path.Combine(tvDir, "Doctor Who", "ep1.mkv"), new byte[1024]);
+
+        int wantedId;
+        using (var ctx = db.CreateContext())
+        {
+            ctx.TVDirectories.Add(new TVDirectories { Name = tvDir, DaysToScan = 1 });
+            ctx.Shows.Add(TestData.NewShow("Doctor Who", showid: 1)); // older, not followed
+            ctx.SaveChanges();
+            var wanted = TestData.NewShow("Doctor Who", showid: 2, wanted: true);
+            ctx.Shows.Add(wanted);
+            ctx.SaveChanges();
+            wantedId = wanted.Id;
+        }
+
+        var row = TestFactory.CreateAppService(db).GetStorageDashboard().Shows.Single();
+
+        Assert.Equal(wantedId, row.ShowId);
+        Assert.True(row.IsWanted);
+    }
+
+    [Fact]
     public void GetStorageDashboard_MergesSameFolderName_AcrossMultipleTvDirectories_AndSkipsMissingRoots()
     {
         using var db = new TestDb();

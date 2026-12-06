@@ -191,4 +191,37 @@ public class BugFixRegressionRound3Tests
         Assert.Equal(new[] { 7L }, map.Keys.ToArray());
         Assert.Equal(firstOf7, map[7]);
     }
+
+    [Fact]
+    public async Task RefreshShowEpisodes_ClearsAirDate_WhenTvMazeDropsIt()
+    {
+        // Regression: an episode postponed to TBA (airdate now empty) kept its old
+        // AirDateOffset2, so it stayed on the calendar and airing/unwatched lists.
+        using var httpTest = new Flurl.Http.Testing.HttpTest();
+        httpTest.RespondWithJson(new[]
+        {
+            new { id = 1, name = "Pilot", season = 1, number = 1, airdate = "", airtime = "" },
+        });
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("S", showid: 557);
+            var ep = TestData.NewEpisode(show, 1, 1, episodeid: 1);
+            ep.airdate = "2026-12-10";
+            ep.AirDateOffset2 = new DateTimeOffset(2026, 12, 10, 21, 0, 0, TimeSpan.Zero);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            var show = ctx.Shows.Include(s => s.Episodes).Single(s => s.showid == 557);
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).RefreshShowEpisodes(show));
+            ctx.SaveChanges();
+        }
+
+        using var verify = db.CreateContext();
+        Assert.Null(verify.Episodes.Single().AirDateOffset2);
+    }
 }

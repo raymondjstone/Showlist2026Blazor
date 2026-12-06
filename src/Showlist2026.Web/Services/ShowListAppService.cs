@@ -2149,7 +2149,14 @@ namespace Showlist2026.Services
                 .ToHashSet();
 
             var folderToShow = new Dictionary<string, Show>(StringComparer.OrdinalIgnoreCase);
-            foreach (var show in allShows)
+            // First claim wins, so order the claims: an explicitly set FolderName beats a derived
+            // DefaultFolderName, and a wanted show beats the rest. The DB mirrors all of TVMaze, so
+            // in plain DB order a same-named show you don't follow could take your folder.
+            var orderedShows = allShows
+                .OrderByDescending(s => !string.IsNullOrEmpty(s.FolderName))
+                .ThenByDescending(s => wantedShowIds.Contains(s.Id))
+                .ThenBy(s => s.Id);
+            foreach (var show in orderedShows)
             {
                 var folder = show.FolderName;
                 if (string.IsNullOrEmpty(folder))
