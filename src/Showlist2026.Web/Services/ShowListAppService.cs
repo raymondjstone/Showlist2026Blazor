@@ -790,7 +790,7 @@ namespace Showlist2026.Services
         }
 
 
-        public List<ShowFilter> ComingSoonForUser(int daysminus = 1, int daysplus = 366)
+        public List<ShowFilter> ComingSoonForUser(int daysminus = 0, int daysplus = 366)
         {
             using var _db = _dbFactory.CreateDbContext();
 
@@ -805,17 +805,24 @@ namespace Showlist2026.Services
             string yeara = min.Year.ToString();
             string yearb = max.Year.ToString();
 
-            var eps1 = _db.Shows.Where(a => a.premiered != null && (a.premiered.StartsWith(yeara) || a.premiered.StartsWith(yearb))).ToList();
+            // Include what the cards and filter buttons need for just these shows. This used to
+            // load EVERY row of Languages, Types, Genres (every show/genre link in the TVMaze
+            // mirror), WebNetworks, Networks and Countries to get the navigations fixed up.
+            var eps1 = _db.Shows
+                .Where(a => a.premiered != null && (a.premiered.StartsWith(yeara) || a.premiered.StartsWith(yearb)))
+                .Include(a => a.Languages)
+                .Include(a => a.Types)
+                .Include(a => a.Networks).ThenInclude(n => n.country)
+                .Include(a => a.WebNetworks).ThenInclude(w => w.country)
+                .Include(a => a.Genres).ThenInclude(g => g.genretext)
+                .AsSplitQuery()
+                .ToList();
 
-            var eps = eps1.Where(a => a.ShowStart >= min && a.ShowStart <= max).ToList();
-
-            // These loads populate the EF change tracker so navigation properties resolve
-            var temp1 = _db.Languages.ToList();
-            var temp2 = _db.Types.ToList();
-            var temp3 = _db.Genres.ToList();
-            var temp4 = _db.WebNetworks.ToList();
-            var temp5 = _db.Networks.ToList();
-            var temp7 = _db.Countrys.ToList();
+            // premiered is a plain date (midnight), so compare dates: with a time-of-day bound a
+            // show premiering today - and, with the old default of daysminus = 1, tomorrow too -
+            // fell before the window start and never appeared.
+            var fromDate = min.UtcDateTime.Date;
+            var eps = eps1.Where(a => a.ShowStart >= fromDate && a.ShowStart <= max.UtcDateTime).ToList();
 
             var showFilterMap = _db.Shows.Where(s => s.Wanted != null)
                 .ToDictionary(s => s.Id, s => s.Wanted.Value);

@@ -119,4 +119,45 @@ public class ComingSoonForUserTests
 
         Assert.DoesNotContain(results, r => r.ep.name == "Excluded By WebCountry");
     }
+
+    [Fact]
+    public void ComingSoonForUser_IncludesShowsPremieringToday_AndTomorrow()
+    {
+        // Regression: the window started at now + 1 day, and premiered is a bare date (midnight),
+        // so today's and tomorrow's premieres were always before the window and never listed.
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            ctx.Shows.AddRange(
+                TestData.NewShow("Today", premiered: DateTime.UtcNow.ToString("yyyy-MM-dd")),
+                TestData.NewShow("Tomorrow", premiered: DateTime.UtcNow.AddDays(1).ToString("yyyy-MM-dd")),
+                TestData.NewShow("Yesterday", premiered: DateTime.UtcNow.AddDays(-1).ToString("yyyy-MM-dd")));
+            ctx.SaveChanges();
+        }
+
+        var names = TestFactory.CreateAppService(db).ComingSoonForUser().Select(r => r.ep.name).ToList();
+
+        Assert.Contains("Today", names);
+        Assert.Contains("Tomorrow", names);
+        Assert.DoesNotContain("Yesterday", names);
+    }
+
+    [Fact]
+    public void ComingSoonForUser_LoadsGenresNetworkAndCountry_ForTheCards()
+    {
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Upcoming", premiered: DateTime.UtcNow.AddDays(10).ToString("yyyy-MM-dd"),
+                network: TestData.NewNetwork("BBC", country: TestData.NewCountry("GB")));
+            show.Genres = new List<Showlist2026.Entities.Genre> { new() { genretext = TestData.NewGenreText("Drama"), show = show } };
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        var result = Assert.Single(TestFactory.CreateAppService(db).ComingSoonForUser());
+
+        Assert.Equal("Drama", Assert.Single(result.ep.Genres!).genretext!.genre);
+        Assert.Equal("GB", result.ep.Networks!.country!.code);
+    }
 }
