@@ -360,9 +360,8 @@
         countries = AppService.CountryData();
         types = AppService.TypeData();
 
-        var shows = AppService.showlist("");
-        localShowIdMap = shows.GroupBy(s => s.showid).ToDictionary(g => g.Key, g => g.First().Id);
-        localShowIds = shows.Select(s => s.showid).ToHashSet();
+        // The TVMaze-id -> local-id map is built per search (SearchTvMaze) for just the returned
+        // shows; it used to load the entire Show table here on every visit to the page.
     }
 
     private void RunSearch()
@@ -418,6 +417,9 @@
         if (string.IsNullOrWhiteSpace(tvMazeQuery)) return;
         searching = true;
         tvMazeResults = await AppService.SearchTvMaze(tvMazeQuery);
+        localShowIdMap = AppService.LocalShowIdsForTvMazeIds(
+            tvMazeResults.Where(r => r.Show != null).Select(r => (long)r.Show.Id));
+        localShowIds = localShowIdMap.Keys.ToHashSet();
         searching = false;
     }
 }

@@ -149,3 +149,46 @@ public class BugFixRegressionRound2Tests
         Assert.Contains("4:name12:Café.S01E01", text);
     }
 }
+
+/// <summary>Regression tests for the third bug sweep (December 2026).</summary>
+public class BugFixRegressionRound3Tests
+{
+    [Fact]
+    public void Showlist_HonoursMaxResults()
+    {
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            for (int i = 0; i < 40; i++)
+                ctx.Shows.Add(TestData.NewShow($"The Show {i:D2}", showid: i + 1));
+            ctx.SaveChanges();
+        }
+        var service = TestFactory.CreateAppService(db);
+
+        Assert.Equal(40, service.showlist("The").Count);
+        var capped = service.showlist("The", 25);
+        Assert.Equal(25, capped.Count);
+        Assert.Equal("The Show 00", capped.First().name); // still ordered by name
+    }
+
+    [Fact]
+    public void LocalShowIdsForTvMazeIds_ReturnsOnlyRequestedIds_PreferringLowestLocalId()
+    {
+        using var db = new TestDb();
+        int firstOf7;
+        using (var ctx = db.CreateContext())
+        {
+            var a = TestData.NewShow("A", showid: 7);
+            ctx.Shows.Add(a);
+            ctx.SaveChanges();
+            firstOf7 = a.Id;
+            ctx.Shows.AddRange(TestData.NewShow("A dupe", showid: 7), TestData.NewShow("B", showid: 8));
+            ctx.SaveChanges();
+        }
+
+        var map = TestFactory.CreateAppService(db).LocalShowIdsForTvMazeIds(new long[] { 7, 99 });
+
+        Assert.Equal(new[] { 7L }, map.Keys.ToArray());
+        Assert.Equal(firstOf7, map[7]);
+    }
+}

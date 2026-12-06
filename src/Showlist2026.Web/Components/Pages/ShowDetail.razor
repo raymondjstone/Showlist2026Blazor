@@ -135,8 +135,8 @@ else
                 {
                     foreach (var g in show.Genres)
                     {
-                        <FilterButtons Model="@ShowFilter.genreFilter(g.Id, g?.genretext?.Wanted)" OnFilterChanged="HandleFilterChanged" />
-                        @(g.genretext.genre + ", ")
+                        <FilterButtons Model="@ShowFilter.genreFilter(g.genretext?.Id ?? -1, g.genretext?.Wanted)" OnFilterChanged="HandleFilterChanged" />
+                        @(g.genretext?.genre + ", ")
                     }
                     <br />
                 }
@@ -153,7 +153,7 @@ else
                     @if (show.Networks.country != null && show.Networks.country.code != "??")
                     {
                         <text> (</text>
-                        <FilterButtons Model="@ShowFilter.countryFilter(show.Networks.country.Id, null)" OnFilterChanged="HandleFilterChanged" />
+                        <FilterButtons Model="@ShowFilter.countryFilter(show.Networks.country.Id, show.Networks.country.Wanted)" OnFilterChanged="HandleFilterChanged" />
                         @(" " + show.Networks.country.code + ")")
                     }
                     <br />
@@ -165,7 +165,7 @@ else
                     @if (show.WebNetworks.country != null && show.WebNetworks.country.code != "??")
                     {
                         <text> (</text>
-                        <FilterButtons Model="@ShowFilter.countryFilter(show.WebNetworks.country.Id, null)" OnFilterChanged="HandleFilterChanged" />
+                        <FilterButtons Model="@ShowFilter.countryFilter(show.WebNetworks.country.Id, show.WebNetworks.country.Wanted)" OnFilterChanged="HandleFilterChanged" />
                         @(" " + show.WebNetworks.country.code + ")")
                     }
                     <br />
@@ -683,7 +683,7 @@ else
             await InvokeAsync(() =>
             {
                 aliasSearchResults = (newAliasName?.Trim().Length ?? 0) >= 2
-                    ? AppService.showlist(newAliasName.Trim())
+                    ? AppService.showlist(newAliasName.Trim(), 25)
                     : null;
                 StateHasChanged();
             });
@@ -695,7 +695,7 @@ else
             await InvokeAsync(() =>
             {
                 linkSearchResults = (linkSearchText?.Trim().Length ?? 0) >= 2
-                    ? AppService.showlist(linkSearchText.Trim())
+                    ? AppService.showlist(linkSearchText.Trim(), 26)
                         .Where(s => s.Id != (int)ShowId)
                         .ToList()
                     : null;
@@ -859,7 +859,8 @@ else
         // catch { }
 
         var thisFolder = show.FolderName ?? show.DefaultFolderName;
-        showWithSameName = AppService.showlist(show.name)
+        // A show not yet fetched from TVMaze has no name; searching "" would load every show.
+        showWithSameName = string.IsNullOrEmpty(show.name) ? new() : AppService.showlist(show.name)
             .Where(s => s.showid != show.showid &&
                 (s.name == show.name
                  || (!string.IsNullOrEmpty(thisFolder) && (s.FolderName ?? s.DefaultFolderName).Equals(thisFolder, StringComparison.OrdinalIgnoreCase))))

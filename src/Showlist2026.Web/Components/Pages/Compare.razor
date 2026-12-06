@@ -111,13 +111,13 @@
         if (search1 != _lastSearch1 && show1Id == 0 && search1.Length >= 2)
         {
             _lastSearch1 = search1;
-            searchResults1 = AppService.showlist(search1);
+            searchResults1 = AppService.showlist(search1, 5);
             StateHasChanged();
         }
         if (search2 != _lastSearch2 && show2Id == 0 && search2.Length >= 2)
         {
             _lastSearch2 = search2;
-            searchResults2 = AppService.showlist(search2);
+            searchResults2 = AppService.showlist(search2, 5);
             StateHasChanged();
         }
     }

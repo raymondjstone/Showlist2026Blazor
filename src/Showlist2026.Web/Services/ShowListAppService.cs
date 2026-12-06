@@ -34,10 +34,26 @@ namespace Showlist2026.Services
             _notifications = notifications;
         }
 
-        public List<Show> showlist(string srch)
+        public List<Show> showlist(string srch, int max = 0)
         {
             using var _db = _dbFactory.CreateDbContext();
-            return _db.Shows.Where(s => s.name.Contains(srch)).OrderBy(a => a.name).AsNoTracking().ToList();
+            // Search-as-you-type callers pass a cap: a two-letter search otherwise pulled back
+            // thousands of full Show rows (and rendered them all) on every keystroke.
+            var query = _db.Shows.Where(s => s.name.Contains(srch ?? "")).OrderBy(a => a.name).AsNoTracking();
+            return (max > 0 ? query.Take(max) : query).ToList();
+        }
+
+        public Dictionary<long, int> LocalShowIdsForTvMazeIds(IEnumerable<long> tvMazeIds)
+        {
+            var ids = tvMazeIds.Distinct().ToList();
+            if (ids.Count == 0) return new();
+            using var _db = _dbFactory.CreateDbContext();
+            return _db.Shows
+                .Where(s => ids.Contains(s.showid))
+                .Select(s => new { s.showid, s.Id })
+                .ToList()
+                .GroupBy(x => x.showid)
+                .ToDictionary(g => g.Key, g => g.Min(x => x.Id));
         }
 
         public List<TVSite> TvSites()
@@ -2034,7 +2050,9 @@ namespace Showlist2026.Services
                         Type = showEl.TryGetProperty("type", out var tp) ? tp.GetString() : null,
                         Summary = showEl.TryGetProperty("summary", out var sm) ? sm.GetString() : null,
                         EpisodeCount = 1,
-                        AlreadyTracked = wantedShowIds.Contains(id) || localShowIds.Contains(id),
+                        // "Tracked" = a show you want. The local DB mirrors all of TVMaze, so "exists
+                        // locally" was true for practically every trending show.
+                        AlreadyTracked = wantedShowIds.Contains(id),
                         LocalShowId = localIdByShowId.TryGetValue(id, out var localId) ? localId : (int?)null
                     };
                 }

@@ -30,8 +30,8 @@
                                 {
                                     foreach (var g in show.Genres)
                                     {
-                                        <FilterButtons Model="@ShowFilter.genreFilter(g.Id, g?.genretext?.Wanted)" OnFilterChanged="OnFilterChanged" />
-                                        @(g.genretext.genre + ", ")
+                                        <FilterButtons Model="@ShowFilter.genreFilter(g.genretext?.Id ?? -1, g.genretext?.Wanted)" OnFilterChanged="OnFilterChanged" />
+                                        @(g.genretext?.genre + ", ")
                                     }
                                     <br />
                                 }
@@ -48,7 +48,7 @@
                                     @if (show.Networks.country != null && show.Networks.country.code != "??")
                                     {
                                         <text> (</text>
-                                        <FilterButtons Model="@ShowFilter.countryFilter(show.Networks.country.Id, null)" OnFilterChanged="OnFilterChanged" />
+                                        <FilterButtons Model="@ShowFilter.countryFilter(show.Networks.country.Id, show.Networks.country.Wanted)" OnFilterChanged="OnFilterChanged" />
                                         @(" " + show.Networks.country.code + ")")
                                     }
                                     <br />
@@ -60,7 +60,7 @@
                                     @if (show.WebNetworks.country != null && show.WebNetworks.country.code != "??")
                                     {
                                         <text> (</text>
-                                        <FilterButtons Model="@ShowFilter.countryFilter(show.WebNetworks.country.Id, null)" OnFilterChanged="OnFilterChanged" />
+                                        <FilterButtons Model="@ShowFilter.countryFilter(show.WebNetworks.country.Id, show.WebNetworks.country.Wanted)" OnFilterChanged="OnFilterChanged" />
                                         @(" " + show.WebNetworks.country.code + ")")
                                     }
                                     <br />

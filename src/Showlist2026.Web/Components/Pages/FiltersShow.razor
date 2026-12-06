@@ -90,8 +90,9 @@ else
     private IEnumerable<Show> filteredShows =>
         string.IsNullOrWhiteSpace(searchText)
             ? showSelections
-            : showSelections.Where(s => s.nameclean != null &&
-                s.nameclean.Contains(searchText, StringComparison.OrdinalIgnoreCase));
+            // Match the raw name: nameclean is HTML-encoded, so "Law & Order" never matched "&".
+            : showSelections.Where(s => s.name != null &&
+                s.name.Contains(searchText, StringComparison.OrdinalIgnoreCase));
 
     protected override async Task OnInitializedAsync()
     {

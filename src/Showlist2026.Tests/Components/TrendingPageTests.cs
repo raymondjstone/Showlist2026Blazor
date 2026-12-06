@@ -53,7 +53,7 @@ public class TrendingPageTests : BlazorTestBase
         int localId;
         using (var ctx = Db.CreateContext())
         {
-            var show = TestData.NewShow("Known Show", showid: 10);
+            var show = TestData.NewShow("Known Show", showid: 10, wanted: true);
             ctx.Shows.Add(show);
             ctx.SaveChanges();
             localId = show.Id;

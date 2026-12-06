@@ -26,7 +26,11 @@ namespace Showlist2026.Services
         List<Network> NetworkData();
         List<WebNetwork> WebNetworkData();
         List<GenreText> GenreData();
-        List<Show> showlist(string s);
+        /// <summary>Shows whose name contains <paramref name="s"/>, by name; <paramref name="max"/> &gt; 0 caps the count.</summary>
+        List<Show> showlist(string s, int max = 0);
+
+        /// <summary>Maps TVMaze show ids to local show ids, for just the ids given.</summary>
+        Dictionary<long, int> LocalShowIdsForTvMazeIds(IEnumerable<long> tvMazeIds);
         Task<bool> ShowFilter(long id, bool? statewanted);
         Task<bool> LanguageFilter(long id, bool? statewanted);
         Task<bool> CountryFilter(long id, bool? statewanted);

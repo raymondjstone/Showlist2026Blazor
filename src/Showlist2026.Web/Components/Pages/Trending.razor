@@ -32,7 +32,7 @@
                         }
                         <div class="card-body">
                             <h6 class="card-title">
-                                @if (s.AlreadyTracked && s.LocalShowId.HasValue)
+                                @if (s.LocalShowId.HasValue)
                                 {
                                     <a href="/showlist/show/@s.LocalShowId">@s.Name</a>
                                 }

@@ -22,6 +22,59 @@ public class ShowDetailPageTests : BlazorTestBase
     }
 
     [Fact]
+    public void GenreSelectButton_FiltersTheGenreItself_NotTheShowGenreLinkRowId()
+    {
+        // Regression: the button passed Genre.Id (the show<->genre link row) where GenreFilter
+        // expects GenreText.Id, so clicking it toggled an unrelated genre or nothing at all.
+        int showId, dramaId, decoyId;
+        using (var ctx = Db.CreateContext())
+        {
+            // Make the ids diverge: Drama's GenreText id differs from its Genre link-row id.
+            var decoy = TestData.NewGenreText("Decoy");
+            ctx.GenreTexts.AddRange(decoy, TestData.NewGenreText("Other1"), TestData.NewGenreText("Other2"));
+            ctx.SaveChanges();
+            var drama = TestData.NewGenreText("Drama");
+            var show = TestData.NewShow("Genre Show", wanted: true);
+            show.Genres = new List<Showlist2026.Entities.Genre> { new() { genretext = drama, show = show } };
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            showId = show.Id;
+            dramaId = drama.Id;
+            decoyId = decoy.Id;
+            Assert.NotEqual(dramaId, show.Genres.Single().Id);
+        }
+
+        var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, showId));
+        cut.Find("i[title='Select genre']").Click();
+
+        using var verify = Db.CreateContext();
+        Assert.True(verify.GenreTexts.Find(dramaId)!.Wanted);
+        Assert.Null(verify.GenreTexts.Find(decoyId)!.Wanted);
+    }
+
+    [Fact]
+    public void CountryButtons_ReflectTheCountrysCurrentState()
+    {
+        // Regression: country buttons were always given a null state, so both showed even
+        // when the country was already excluded.
+        int showId;
+        using (var ctx = Db.CreateContext())
+        {
+            var country = new Showlist2026.Entities.Country { code = "US", name = "US", Wanted = false };
+            var show = TestData.NewShow("Country Show", wanted: true,
+                network: TestData.NewNetwork("Net", country: country));
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, showId));
+
+        Assert.NotEmpty(cut.FindAll("i[title='Select country']"));
+        Assert.Empty(cut.FindAll("i[title='Suppress country']"));
+    }
+
+    [Fact]
     public void ShowsNotFoundMessage_InsteadOfCrashing_WhenShowDoesNotExist()
     {
         var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, 987654));

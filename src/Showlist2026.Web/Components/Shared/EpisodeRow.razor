@@ -69,7 +69,7 @@
                 @if (Episode.ep.show.Networks.country != null && Episode.ep.show.Networks.country.code != "??")
                 {
                     <text> (</text>
-                    <FilterButtons Model="@Episode.countryFilter(Episode.ep.show.Networks.country.Id, null)" OnFilterChanged="OnFilterChanged" />
+                    <FilterButtons Model="@Episode.countryFilter(Episode.ep.show.Networks.country.Id, Episode.ep.show.Networks.country.Wanted)" OnFilterChanged="OnFilterChanged" />
                     @(Episode.ep.show.Networks.country.code + ")")
                 }
             }
@@ -84,7 +84,7 @@
                 @if (Episode.ep.show.WebNetworks.country != null && Episode.ep.show.WebNetworks.country.code != "??")
                 {
                     <text> (</text>
-                    <FilterButtons Model="@Episode.countryFilter(Episode.ep.show.WebNetworks.country.Id, null)" OnFilterChanged="OnFilterChanged" />
+                    <FilterButtons Model="@Episode.countryFilter(Episode.ep.show.WebNetworks.country.Id, Episode.ep.show.WebNetworks.country.Wanted)" OnFilterChanged="OnFilterChanged" />
                     @(Episode.ep.show.WebNetworks.country.code + ")")
                 }
             }
@@ -99,7 +99,7 @@
                     {
                         <br />
                     }
-                    <FilterButtons Model="@Episode.genreFilter(g.genretext.Id, null)" OnFilterChanged="OnFilterChanged" />
+                    <FilterButtons Model="@Episode.genreFilter(g.genretext.Id, g.genretext.Wanted)" OnFilterChanged="OnFilterChanged" />
                     @g.genretext.genre
                     first = false;
                 }

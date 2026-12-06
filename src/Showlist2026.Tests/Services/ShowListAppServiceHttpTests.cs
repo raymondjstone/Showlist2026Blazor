@@ -86,7 +86,7 @@ public class ShowListAppServiceHttpTests
     }
 
     [Fact]
-    public async Task GetTrendingShows_MarksLocallyTrackedShowAsAlreadyTracked()
+    public async Task GetTrendingShows_MarksWantedShowAsAlreadyTracked()
     {
         using var httpTest = new HttpTest();
         httpTest.RespondWithJson(new object[]
@@ -98,7 +98,7 @@ public class ShowListAppServiceHttpTests
         int localId;
         using (var ctx = db.CreateContext())
         {
-            var show = TestData.NewShow("Known Show", showid: 10);
+            var show = TestData.NewShow("Known Show", showid: 10, wanted: true);
             ctx.Shows.Add(show);
             ctx.SaveChanges();
             localId = show.Id;
@@ -109,6 +109,33 @@ public class ShowListAppServiceHttpTests
 
         var result = Assert.Single(results);
         Assert.True(result.AlreadyTracked);
+        Assert.Equal(localId, result.LocalShowId);
+    }
+
+    [Fact]
+    public async Task GetTrendingShows_LocalButUndecidedShow_IsNotTracked_ButStillLinksLocally()
+    {
+        // Regression: every show in the local DB counted as "tracked", and the DB mirrors all
+        // of TVMaze, so practically every trending show was badged Tracked.
+        using var httpTest = new HttpTest();
+        httpTest.RespondWithJson(new object[]
+        {
+            new { show = new { id = 11, name = "Mirrored Show", type = "Scripted", network = (object?)null, image = (object?)null, status = "Running" } },
+        });
+
+        using var db = new TestDb();
+        int localId;
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Mirrored Show", showid: 11);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            localId = show.Id;
+        }
+
+        var result = Assert.Single(await TestFactory.CreateAppService(db).GetTrendingShows());
+
+        Assert.False(result.AlreadyTracked);
         Assert.Equal(localId, result.LocalShowId);
     }
 
