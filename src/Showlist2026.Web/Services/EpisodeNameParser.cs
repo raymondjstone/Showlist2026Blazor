@@ -4,10 +4,14 @@ namespace Showlist2026.Services;
 
 public static class EpisodeNameParser
 {
-    // S01E02, S01E02E03, S01E02E03E04, SE01E02 (SHERLOCK-style), etc.
-    private static readonly Regex SeMultiRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[Ee](?<episode>\d{1,4})(?:[Ee](?<extra>\d{1,4}))*");
-    // S01E01-E10 range
-    private static readonly Regex SeRangeRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[Ee](?<epStart>\d{1,4})\s*-\s*[Ee](?<epEnd>\d{1,4})");
+    // S01E02, S01E02E03, S01E02E03E04, SE01E02 (SHERLOCK-style), and the separated forms
+    // S01.E02 / S01 E02 / S01_E02 / S01-E02. Without the optional separator those fell through
+    // to the season-less "E02" fallback and were read as SEASON 1 - marking the wrong episode.
+    private static readonly Regex SeMultiRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]?[Ee](?<episode>\d{1,4})(?:[Ee](?<extra>\d{1,4}))*");
+    // S01E01-E10 range (also S01.E01-E10)
+    private static readonly Regex SeRangeRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]?[Ee](?<epStart>\d{1,4})\s*-\s*[Ee](?<epEnd>\d{1,4})");
+    // "Season 3 Episode 2" / "Season.3.Episode.02"
+    private static readonly Regex SeasonEpisodeWordsRegex = new(@"Season[ ._-]*(?<season>\d{1,4})[ ._-]*Episode[ ._-]*(?<episode>\d{1,4})", RegexOptions.IgnoreCase);
     // 01x02
     private static readonly Regex XRegex = new(@"(?<season>\d{1,4})[xX](?<episode>\d{1,4})");
     // Bare format: 102 = S1E02, 1202 = S12E02, delimited by . _ - or space
@@ -54,6 +58,13 @@ public static class EpisodeNameParser
                 results.Add((season, long.Parse(capture.Value)));
             }
             return results;
+        }
+
+        // Try "Season 3 Episode 2"
+        var wordsMatch = SeasonEpisodeWordsRegex.Match(fileName);
+        if (wordsMatch.Success)
+        {
+            return new[] { (long.Parse(wordsMatch.Groups["season"].Value), long.Parse(wordsMatch.Groups["episode"].Value)) };
         }
 
         // Try 01x02

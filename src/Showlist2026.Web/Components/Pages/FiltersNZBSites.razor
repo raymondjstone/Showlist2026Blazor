@@ -310,7 +310,11 @@ else
         var state = GetSiteEditState(id);
         if (!string.IsNullOrEmpty(state.Name))
         {
-            int.TryParse(state.Order, out int order);
+            if (!int.TryParse(state.Order?.Trim(), out int order))
+            {
+                statusMessage = $"Not saved: Order must be a whole number (got \"{state.Order}\").";
+                return;
+            }
             await AppService.TVSiteUpdate(id, state.Active, order, state.Name, state.URLTemplate, 
                 state.ApiKey, state.ApiBaseUrl, state.RssApiKey, state.RssBaseUrl);
             statusMessage = $"Saved: {state.Name}";
@@ -329,7 +333,11 @@ else
     {
         if (!string.IsNullOrEmpty(newSite.Name))
         {
-            int.TryParse(newSite.Order, out int order);
+            if (!int.TryParse(newSite.Order?.Trim(), out int order))
+            {
+                statusMessage = $"Not saved: Order must be a whole number (got \"{newSite.Order}\").";
+                return;
+            }
             await AppService.TVSiteUpdate(-1, newSite.Active, order, newSite.Name, newSite.URLTemplate, 
                 newSite.ApiKey, newSite.ApiBaseUrl, newSite.RssApiKey, newSite.RssBaseUrl);
             statusMessage = $"Added: {newSite.Name}";

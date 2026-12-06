@@ -17,6 +17,12 @@ public class EpisodeNameParserTests
     [InlineData("Show.Name.E2.mkv", 1, 2)]
     [InlineData("Show.Name.Part.2.mkv", 1, 2)]
     [InlineData("Show.Name.Part 02.mkv", 1, 2)]
+    // Separated season/episode - regression: these were read as season 1 via the "E02" fallback.
+    [InlineData("Show.Name.S03.E02.mkv", 3, 2)]
+    [InlineData("Show Name S03 E02.mkv", 3, 2)]
+    [InlineData("Show_Name_S03_E02.mkv", 3, 2)]
+    [InlineData("Show.Name.Season.3.Episode.2.mkv", 3, 2)]
+    [InlineData("Show Name - Season 10 Episode 05.mkv", 10, 5)]
     public void ParseFirst_ReturnsExpectedSeasonEpisode(string fileName, long season, long episode)
     {
         var result = EpisodeNameParser.ParseFirst(fileName);
@@ -53,6 +59,14 @@ public class EpisodeNameParserTests
         Assert.Equal(10, result!.Count);
         Assert.Equal((1L, 1L), result[0]);
         Assert.Equal((1L, 10L), result[9]);
+    }
+
+    [Fact]
+    public void Parse_SeparatedRange_ExpandsToEveryEpisodeInclusive()
+    {
+        var result = EpisodeNameParser.Parse("Show.Name.S02.E01-E03.mkv");
+
+        Assert.Equal(new[] { (2L, 1L), (2L, 2L), (2L, 3L) }, result);
     }
 
     [Fact]

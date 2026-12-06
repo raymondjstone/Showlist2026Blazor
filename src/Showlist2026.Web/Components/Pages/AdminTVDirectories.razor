@@ -163,12 +163,28 @@ else
         var state = GetEditState(id);
         if (!string.IsNullOrEmpty(state.Name))
         {
-            int.TryParse(state.DaysToScan, out int days);
-            int.TryParse(state.MinFileSize, out int minSize);
+            // A typo used to become 0 silently - and DaysToScan 0 disables scanning the directory.
+            if (!TryParseNumbers(state, out int days, out int minSize)) return;
             await AppService.TVDirectoryUpdate(id, state.Name, days, state.Filter, minSize, state.Aliasable);
             statusMessage = $"Saved: {state.Name}";
             await LoadData();
         }
+    }
+
+    private bool TryParseNumbers(DirEditState state, out int days, out int minSize)
+    {
+        minSize = 0;
+        if (!int.TryParse(state.DaysToScan?.Trim(), out days))
+        {
+            statusMessage = $"Not saved: Days to scan must be a whole number (got \"{state.DaysToScan}\").";
+            return false;
+        }
+        if (!int.TryParse(state.MinFileSize?.Trim(), out minSize))
+        {
+            statusMessage = $"Not saved: Min file size must be a whole number (got \"{state.MinFileSize}\").";
+            return false;
+        }
+        return true;
     }
 
     private async Task DeleteDir(int id)
@@ -182,8 +198,7 @@ else
     {
         if (!string.IsNullOrEmpty(newDir.Name))
         {
-            int.TryParse(newDir.DaysToScan, out int days);
-            int.TryParse(newDir.MinFileSize, out int minSize);
+            if (!TryParseNumbers(newDir, out int days, out int minSize)) return;
             await AppService.TVDirectoryUpdate(-1, newDir.Name, days, newDir.Filter, minSize, newDir.Aliasable);
             statusMessage = $"Added: {newDir.Name}";
             newDir = new DirEditState { Name = "", DaysToScan = "7", Filter = "*.*", MinFileSize = "50000", Aliasable = false };

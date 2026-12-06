@@ -184,6 +184,14 @@
     private async Task SaveSetting(SettingDisplay setting)
     {
         var value = setting.NewDbValue ?? setting.DbValue;
+        // The DB is the highest-priority config source, so a stored blank would override (and
+        // effectively erase) the value from appsettings/env/user secrets. Treat blank as
+        // "remove the override" instead.
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            await DeleteSetting(setting);
+            return;
+        }
         using var db = DbFactory.CreateDbContext();
 
         var existing = await db.AppSettings.FindAsync(setting.Key);
