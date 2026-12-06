@@ -82,6 +82,29 @@ public class ShowDetailPageTests : BlazorTestBase
         Assert.Contains("Show not found", cut.Markup);
     }
 
+    [Theory]
+    [InlineData(null, true)]      // no folder yet + ?setfoldername=true -> dialog opens
+    [InlineData("Has Folder", false)] // folder already set -> leave it closed
+    public void SetFolderNameQuery_OpensTheFolderDialog_OnlyWhenTheShowHasNoFolder(string? folder, bool expectOpen)
+    {
+        // Regression: the episode lists' "Create Folder name" icon links here with
+        // ?setfoldername=true, but the page ignored it.
+        int showId;
+        using (var ctx = Db.CreateContext())
+        {
+            var show = TestData.NewShow("Folderless", wanted: true, folderName: folder);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
+            .NavigateTo($"/showlist/show/{showId}?setfoldername=true");
+        var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, showId));
+
+        Assert.Equal(expectOpen, cut.Markup.Contains("Save Folder Name"));
+    }
+
     [Fact]
     public void NavigatingToAnotherShow_ResetsTheActiveSeasonTab()
     {

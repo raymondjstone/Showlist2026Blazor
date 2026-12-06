@@ -634,6 +634,10 @@ else
 @code {
     [Parameter] public long ShowId { get; set; }
 
+    // The "Create Folder name" icon on the episode lists links here with ?setfoldername=true;
+    // nothing read it, so the link just opened the page and the user had to find the button.
+    [SupplyParameterFromQuery(Name = "setfoldername")] public bool? SetFolderNameRequested { get; set; }
+
     private Show show;
     private bool showNotFound;
     private long? loadedShowId;
@@ -752,7 +756,8 @@ else
         // The component instance is reused when navigating between shows (similar shows,
         // linked shows, same-name list), so reset per-show UI state when the id changes -
         // otherwise e.g. the previous show's "S5" tab stays selected and no season shows.
-        if (loadedShowId != ShowId)
+        var newShow = loadedShowId != ShowId;
+        if (newShow)
         {
             loadedShowId = ShowId;
             activeSeasonTab = null;
@@ -765,6 +770,8 @@ else
         show = AppService.ShowPageData(ShowId);
         showNotFound = show == null;
         if (show == null) return;
+        if (newShow && SetFolderNameRequested == true && string.IsNullOrEmpty(show.FolderName))
+            showFolderModal = true;
         TvSites = AppService.TvSites();
 
         ShowFilter = new EpFilter(TvSites);
