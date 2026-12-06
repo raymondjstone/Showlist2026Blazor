@@ -320,6 +320,75 @@ public class ShowListBackgroundServiceTests : IDisposable
         Assert.True(await service.ShowDownloadedJob());
     }
 
+    [Theory]
+    [InlineData("S01")]
+    [InlineData("Series 1")]
+    [InlineData(null)] // directly in the show folder
+    public async Task ShowDownloadedJob_MatchesFilesOutsideSeasonNFolders(string? seasonFolder)
+    {
+        using var db = new TestDb();
+        var tvDir = Path.Combine(_tempRoot, "TvDir");
+        var folder = seasonFolder == null
+            ? Path.Combine(tvDir, "My.Show")
+            : Path.Combine(tvDir, "My.Show", seasonFolder);
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "My.Show.S01E01.mkv"), new byte[1024]);
+
+        int episodeId;
+        using (var ctx = db.CreateContext())
+        {
+            ctx.TVDirectories.Add(new TVDirectories { Name = tvDir, DaysToScan = -1, MinFileSize = 0, Filter = "*.*" });
+            var show = TestData.NewShow("My Show", wanted: true, folderName: "My.Show");
+            var ep = TestData.NewEpisode(show, 1, 1, DateTimeOffset.UtcNow.AddDays(-1));
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            episodeId = ep.Id;
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).ShowDownloadedJob());
+        }
+
+        using var verify = db.CreateContext();
+        Assert.True(verify.Episodes.Find(episodeId)!.Watched);
+    }
+
+    [Fact]
+    public async Task ShowDownloadedJob_CopiesAliasFolderFile_ToContinuationShowsRealSeason()
+    {
+        using var db = new TestDb();
+        var tvDir = Path.Combine(_tempRoot, "TvDir");
+        // Old show's folder: its "Season 3" is the continuation show's season 1 (offset 2).
+        var oldSeason = Path.Combine(tvDir, "Foo", "Season 3");
+        Directory.CreateDirectory(oldSeason);
+        File.WriteAllBytes(Path.Combine(oldSeason, "Foo.S03E01.mkv"), new byte[1024]);
+
+        var friendFolder = Path.Combine(_tempRoot, "FriendFolder");
+        using (var ctx = db.CreateContext())
+        {
+            ctx.TVDirectories.Add(new TVDirectories { Name = tvDir, DaysToScan = -1, MinFileSize = 0, Filter = "*.*" });
+            var cont = TestData.NewShow("Foo Continued", wanted: true, folderName: "Foo.Continued");
+            TestData.NewEpisode(cont, 1, 1, DateTimeOffset.UtcNow.AddDays(-1));
+            ctx.Shows.Add(cont);
+            ctx.SaveChanges();
+            ctx.ShowFolderAliases.Add(new ShowFolderAlias { ShowId = cont.Id, AliasName = "Foo", SeasonOffset = 2 });
+
+            var friend = new Friend { Name = "Alice", FolderPath = friendFolder };
+            ctx.Friends.Add(friend);
+            ctx.SaveChanges();
+            ctx.FriendShows.Add(new FriendShow { FriendId = friend.Id, ShowId = cont.Id });
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).ShowDownloadedJob());
+        }
+
+        Assert.True(File.Exists(Path.Combine(friendFolder, "Foo.Continued", "Season 1", "Foo.S03E01.mkv")));
+    }
+
     [Fact]
     public async Task ShowDownloadedJob_CopiesNewFileToInterestedFriendsFolder()
     {

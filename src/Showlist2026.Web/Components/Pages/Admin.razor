@@ -1,6 +1,8 @@
 @page "/admin"
 @rendermode InteractiveServer
 @inject IServiceScopeFactory ScopeFactory
+@using Hangfire
+@inject IBackgroundJobClient JobClient
 @inject IShowListAppService AppService
 @inject INotificationService NotificationService
 @inject IJSRuntime JS
@@ -293,32 +295,20 @@
     private async Task BacklogPage() =>
         await RunOperation("Backlog Page", s => s.BacklogPage());
 
-    private async Task RefreshShowPages()
+    // Refreshing every page takes hours: run it on Hangfire so it survives the browser
+    // connection dropping, and report where to follow it instead of waiting here.
+    private void RefreshShowPages()
     {
-        isRunning = true;
         isError = false;
-        statusMessage = null;
-        StateHasChanged();
-
         try
         {
-            var result = await WithBackgroundService(s =>
-            {
-                int max = s.GetEstimatedPageMax();
-                if (max < 200) max = 200;
-                return s.RefreshShowPage(0, max);
-            });
-            statusMessage = result ? "Refresh Show Pages completed successfully." : "Refresh Show Pages did not complete - check the logs.";
-            isError = !result;
+            var jobId = JobClient.Enqueue<IShowListBackgroundService>(s => s.RefreshAllShowPages());
+            statusMessage = $"Refresh Show Pages queued as background job {jobId} - follow it on the Hangfire dashboard (/hangfire).";
         }
         catch (Exception ex)
         {
-            statusMessage = $"Refresh Show Pages failed: {ex.Message}";
+            statusMessage = $"Refresh Show Pages could not be queued: {ex.Message}";
             isError = true;
-        }
-        finally
-        {
-            isRunning = false;
         }
     }
 

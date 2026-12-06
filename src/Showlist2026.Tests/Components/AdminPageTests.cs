@@ -1,3 +1,4 @@
+using Showlist2026.Services;
 using Bunit;
 using Flurl.Http.Testing;
 using Microsoft.AspNetCore.Components.Forms;
@@ -143,12 +144,15 @@ public class AdminPageTests : BlazorTestBase
     }
 
     [Fact]
-    public void RefreshShowPages_WithNoShowsInDatabase_ReportsFailure()
+    public void RefreshShowPages_QueuesAHangfireJob_InsteadOfRunningInThePage()
     {
         var cut = Render<Admin>();
         cut.FindAll("button.btn-warning").First(b => b.TextContent.Contains("Refresh Show Pages")).Click();
 
-        Assert.Contains("Refresh Show Pages failed", cut.Markup);
+        var job = Assert.Single(JobClient.Created);
+        Assert.Equal(nameof(IShowListBackgroundService.RefreshAllShowPages), job.Method.Name);
+        Assert.Contains("queued as background job job-1", cut.Markup);
+        Assert.DoesNotContain("alert-danger", cut.Markup);
     }
 
     [Fact]
@@ -346,24 +350,6 @@ public class AdminPageTests : BlazorTestBase
         cut.FindAll("button.btn-primary").First(b => b.TextContent.Contains("Refresh Shows")).Click();
 
         Assert.Contains("Refresh Shows completed successfully", cut.Markup);
-        Assert.Contains("alert-success", cut.Markup);
-    }
-
-    [Fact]
-    public void RefreshShowPages_Succeeds_ThroughRealBackgroundService_WhenShowsExist()
-    {
-        using (var ctx = Db.CreateContext())
-        {
-            ctx.Shows.Add(TestData.NewShow("Show", showid: 1));
-            ctx.SaveChanges();
-        }
-        using var httpTest = new HttpTest();
-        httpTest.RespondWithJson(System.Array.Empty<object>());
-
-        var cut = Render<Admin>();
-        cut.FindAll("button.btn-warning").First(b => b.TextContent.Contains("Refresh Show Pages")).Click();
-
-        Assert.Contains("Refresh Show Pages completed successfully", cut.Markup);
         Assert.Contains("alert-success", cut.Markup);
     }
 

@@ -73,6 +73,16 @@ namespace Showlist2026.Services
             RunExclusive(_locks.Files, "ScanDirectoryFull", () => ScanDirectoryFullCore(directory));
         public Task<bool> ResolveAliasFolders() =>
             RunExclusive(_locks.Files, "ResolveAliasFolders", () => ResolveAliasFoldersCore());
+        /// <summary>
+        /// Refreshes every TVMaze show page (at least 200). Can take hours, so the Admin page
+        /// queues it on Hangfire rather than running it inside the browser connection.
+        /// </summary>
+        public Task<bool> RefreshAllShowPages()
+        {
+            int max = GetEstimatedPageMax();
+            if (max < 200) max = 200;
+            return RefreshShowPage(0, max);
+        }
         public Task<bool> RefreshShowPage(int pagenofrom, int pagenoto) =>
             RunExclusive(_locks.ShowData, "RefreshShowPage", () => RefreshShowPageCore(pagenofrom, pagenoto));
 
@@ -1105,17 +1115,16 @@ namespace Showlist2026.Services
             return true;
         }
 
-        private async Task CopyFilesToFriends(List<FileInfo> filesToScan)
+        private async Task CopyFilesToFriends(List<FriendCopyCandidate> candidates)
         {
+            if (candidates.Count == 0) return;
+
             var friends = _db.Friends
                 .Include(f => f.InterestedShows)
-                    .ThenInclude(fs => fs.Show)
                 .Where(f => !string.IsNullOrEmpty(f.FolderPath))
                 .ToList();
 
             if (friends.Count == 0) return;
-
-            var userShows = _db.Shows.Where(s => s.Wanted == true).ToList();
 
             foreach (var friend in friends)
             {
@@ -1127,35 +1136,32 @@ namespace Showlist2026.Services
                     .Select(c => c.FileName)
                     .ToHashSet();
 
-                foreach (var fileinfo in filesToScan)
+                foreach (var c in candidates)
                 {
+                    var fileinfo = c.File;
                     if (alreadyCopied.Contains(fileinfo.Name)) continue;
-
-                    var dirsplit = fileinfo.DirectoryName?.ToLower().Split(Path.DirectorySeparatorChar);
-                    if (dirsplit == null || dirsplit.Length < 2) continue;
-                    if (!dirsplit.Last().StartsWith("season ")) continue;
-
-                    var showDir = dirsplit[dirsplit.Length - 2];
-                    var seasonDir = dirsplit.Last();
-
-                    var matchedShow = userShows.FirstOrDefault(u =>
-                        (!string.IsNullOrEmpty(u.FolderName) && u.FolderName.ToLower().Trim() == showDir) ||
-                        (!string.IsNullOrEmpty(u.name) && u.name.ToLower() == showDir) ||
-                        u.DefaultFolderName.ToLower().Trim() == showDir);
-
-                    if (matchedShow == null) continue;
-                    if (!interestedShowIds.Contains(matchedShow.Id)) continue;
+                    if (!interestedShowIds.Contains(c.Show.Id)) continue;
 
                     try
                     {
                         // Whitespace-only FolderName put the season folder straight into the friend's root.
-                        var showFolderName = string.IsNullOrWhiteSpace(matchedShow.FolderName)
-                            ? matchedShow.DefaultFolderName
-                            : matchedShow.FolderName.Trim();
-                        // Capitalise season folder properly e.g. "season 3" -> "Season 3"
-                        var seasonFolderName = System.Globalization.CultureInfo.CurrentCulture.TextInfo
-                            .ToTitleCase(seasonDir);
-                        var destDir = Path.Combine(friend.FolderPath!, showFolderName, seasonFolderName);
+                        var showFolderName = string.IsNullOrWhiteSpace(c.Show.FolderName)
+                            ? c.Show.DefaultFolderName
+                            : c.Show.FolderName.Trim();
+
+                        // Alias continuation: the source folder carries the old show's season
+                        // number, so name the folder after the episode's real season. Otherwise
+                        // keep the source season folder, capitalised ("season 3" -> "Season 3");
+                        // a file sitting directly in the show folder goes in the show folder.
+                        string? seasonFolderName = c.AliasEpisode?.season is long realSeason
+                            ? $"Season {realSeason}"
+                            : c.SeasonFolder is null
+                                ? null
+                                : System.Globalization.CultureInfo.CurrentCulture.TextInfo
+                                    .ToTitleCase(c.SeasonFolder.Trim().ToLower());
+                        var destDir = seasonFolderName == null
+                            ? Path.Combine(friend.FolderPath!, showFolderName)
+                            : Path.Combine(friend.FolderPath!, showFolderName, seasonFolderName);
 
                         // Ensure the full destination path exists (root + show + season)
                         if (!Directory.Exists(friend.FolderPath))
@@ -1426,6 +1432,7 @@ namespace Showlist2026.Services
             // (or friend copy) left the episodes unwatched, so the same "new episode" messages
             // went out again every 10 minutes until the save worked.
             var pendingNotifications = new List<(string title, string message, string showName)>();
+            var friendCopyCandidates = new List<FriendCopyCandidate>();
 
             int filenum = 0;
             foreach (var f in filesToScan)
@@ -1436,12 +1443,7 @@ namespace Showlist2026.Services
                 Console.WriteLine($"{filenum} of {filesToScan.Count} {fileinfo.Name}");
 #endif
 
-                var dirsplit = fileinfo.DirectoryName.ToLower().Split(Path.DirectorySeparatorChar);
-                var showFolderName = dirsplit.Last();
-                if (dirsplit.Length >= 2 && dirsplit.Last().ToLower().StartsWith("season "))
-                {
-                    showFolderName = dirsplit[dirsplit.Length - 2].ToLower();
-                }
+                var (showFolderName, seasonFolder) = SplitShowFolder(fileinfo.DirectoryName);
 
                 foundShowFolder.Add(showFolderName);
 
@@ -1472,15 +1474,25 @@ namespace Showlist2026.Services
                 bool alreadyWatched = false;
                 if (fileinfo != null && fileinfo.DirectoryName != null && fileinfo.DirectoryName.Length > 5)
                 {
-                    if (dirsplit.Length >= 2 && dirsplit.Last().ToLower().StartsWith("season "))
                     {
-                        String showdir = dirsplit[dirsplit.Length - 2].ToLower();
-                        String seasondir = dirsplit.Last().ToLower();
+                        String showdir = showFolderName;
+                        String seasondir = seasonFolder?.ToLower();
 
                         var (matchedShow, matchedEpisode, directShow, parsed) =
                             ResolveShowEpisode(showdir, fileinfo.Name, UserShows, FolderAliases, episodesByShow, seasondir);
                         show = matchedShow;
                         episode = matchedEpisode;
+
+                        // Friend copies use the same resolution, so a file under an alias folder
+                        // reaches friends following the continuation show. Via an alias the
+                        // episode's own season names the destination folder.
+                        var copyShow = matchedShow ?? directShow;
+                        if (copyShow != null)
+                        {
+                            var viaAlias = matchedShow != null && (directShow == null || matchedShow.Id != directShow.Id);
+                            friendCopyCandidates.Add(new FriendCopyCandidate(fileinfo, copyShow,
+                                viaAlias ? matchedEpisode : null, seasonFolder));
+                        }
 
                         if (directShow == null)
                         {
@@ -1553,7 +1565,7 @@ namespace Showlist2026.Services
                 }
             }
 
-            await CopyFilesToFriends(filesToScan);
+            await CopyFilesToFriends(friendCopyCandidates);
 
             await _db.SaveChangesAsync();
 
@@ -1603,12 +1615,7 @@ namespace Showlist2026.Services
                 Console.WriteLine($"{filenum} of {filesToScan.Count} {fileinfo.Name}");
 #endif
 
-                var dirsplit = fileinfo.DirectoryName.ToLower().Split(Path.DirectorySeparatorChar);
-                var showFolderName = dirsplit.Last();
-                if (dirsplit.Length >= 2 && dirsplit.Last().ToLower().StartsWith("season "))
-                {
-                    showFolderName = dirsplit[dirsplit.Length - 2].ToLower();
-                }
+                var (showFolderName, seasonFolder) = SplitShowFolder(fileinfo.DirectoryName);
 
                 foundShowFolder.Add(showFolderName);
 
@@ -1638,10 +1645,9 @@ namespace Showlist2026.Services
                 bool alreadyWatched = false;
                 if (fileinfo != null && fileinfo.DirectoryName != null && fileinfo.DirectoryName.Length > 5)
                 {
-                    if (dirsplit.Length >= 2 && dirsplit.Last().ToLower().StartsWith("season "))
                     {
-                        String showdir = dirsplit[dirsplit.Length - 2].ToLower();
-                        String seasondir = dirsplit.Last().ToLower();
+                        String showdir = showFolderName;
+                        String seasondir = seasonFolder?.ToLower();
 
                         var (matchedShow, matchedEpisode, _, _) =
                             ResolveShowEpisode(showdir, fileinfo.Name, UserShows, FolderAliases, episodesByShow, seasondir);
@@ -1868,6 +1874,28 @@ namespace Showlist2026.Services
                 return false;
             }
         }
+
+        // Season-folder forms recognised under a show folder. Only "Season N" used to count, so
+        // files in "S01", "Series 1" or "Specials" folders - or directly in the show folder -
+        // were recorded but never matched to an episode or copied to friends.
+        private static readonly Regex SeasonLikeFolderRegex =
+            new(@"^(?:(?:Season|Series|S)\s*\d+|Specials)$", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Splits a file's directory into (show folder, season folder). The show folder is
+        /// lower-cased for matching; the season folder keeps its case (null when the file sits
+        /// directly in the show folder).
+        /// </summary>
+        private static (string showFolder, string? seasonFolder) SplitShowFolder(string directoryName)
+        {
+            var parts = directoryName.Split(Path.DirectorySeparatorChar);
+            var last = parts[^1];
+            if (parts.Length >= 2 && SeasonLikeFolderRegex.IsMatch(last.Trim()))
+                return (parts[^2].ToLower(), last);
+            return (last.ToLower(), null);
+        }
+
+        private sealed record FriendCopyCandidate(FileInfo File, Show Show, Episode? AliasEpisode, string? SeasonFolder);
 
         private static readonly Regex SeasonFolderRegex = new(@"^(?<prefix>[Ss]eason)\s*(?<num>\d+)$", RegexOptions.IgnoreCase);
 

@@ -13,6 +13,7 @@ namespace Showlist2026.Services
         Task<bool> RefreshShowEpisodes(Show show);
         Task<bool> RefreshShowPage(int pageno);
         Task<bool> RefreshShowPage(int pagenofrom, int pagenoto);
+        Task<bool> RefreshAllShowPages();
         Task<bool> RefreshShows();
         Task<bool> RefreshShowDates();
         Task<bool> PopulateShowFolderNames();

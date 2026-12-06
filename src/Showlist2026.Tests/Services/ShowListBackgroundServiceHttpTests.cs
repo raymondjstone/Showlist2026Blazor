@@ -256,6 +256,23 @@ public class ShowListBackgroundServiceHttpTests
     }
 
     [Fact]
+    public async Task RefreshAllShowPages_CoversAtLeast200Pages()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWithJson(Array.Empty<object>());
+
+        using var db = new TestDb();
+        using var ctx = db.CreateContext();
+        ctx.Shows.Add(TestData.NewShow("Show", showid: 1));
+        ctx.SaveChanges();
+        var service = TestFactory.CreateBackgroundService(ctx);
+
+        Assert.True(await service.RefreshAllShowPages());
+        httpTest.ShouldHaveCalled("*/shows?page=0");
+        httpTest.ShouldHaveCalled("*/shows?page=200");
+    }
+
+    [Fact]
     public async Task RefreshShowPage_TreatsPageAsEmpty_WhenTvMazeRequestFails()
     {
         using var httpTest = new HttpTest();

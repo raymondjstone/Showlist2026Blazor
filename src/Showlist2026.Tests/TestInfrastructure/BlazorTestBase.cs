@@ -15,6 +15,7 @@ public abstract class BlazorTestBase : BunitContext
 {
     protected TestDb Db { get; }
     protected FakeNotificationService Notifications { get; } = new();
+    protected FakeBackgroundJobClient JobClient { get; } = new();
 
     protected BlazorTestBase()
     {
@@ -24,6 +25,7 @@ public abstract class BlazorTestBase : BunitContext
             TestFactory.CreateBackgroundService(Db.CreateContext(), notifications: Notifications));
         Services.AddSingleton<IJobStatusService, JobStatusService>();
         Services.AddSingleton<INotificationService>(Notifications);
+        Services.AddSingleton<Hangfire.IBackgroundJobClient>(JobClient);
     }
 
     protected override void Dispose(bool disposing)
