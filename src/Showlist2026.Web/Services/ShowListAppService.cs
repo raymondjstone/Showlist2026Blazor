@@ -272,33 +272,13 @@ namespace Showlist2026.Services
             var maps = LoadFilterMaps(_db);
             _logger.LogDebug($"PERF[AiringAroundNow] User filters loaded: {sw.ElapsedMilliseconds}ms");
 
-            // Load all show FK IDs in ONE lightweight query for filter matching
-            var allShowFks = _db.Shows
-                .Select(s => new {
-                    s.Id,
-                    NetworkId = s.Networks != null ? (int?)s.Networks.Id : null,
-                    WebNetworkId = s.WebNetworks != null ? (int?)s.WebNetworks.Id : null,
-                    TypeId = s.Types != null ? (int?)s.Types.Id : null,
-                    LanguageId = s.Languages != null ? (int?)s.Languages.Id : null,
-                    NetCountryId = s.Networks != null && s.Networks.country != null ? (int?)s.Networks.country.Id : null,
-                    WebCountryId = s.WebNetworks != null && s.WebNetworks.country != null ? (int?)s.WebNetworks.country.Id : null
-                }).ToList();
-            _logger.LogDebug($"PERF[AiringAroundNow] Show FKs loaded ({allShowFks.Count} shows): {sw.ElapsedMilliseconds}ms");
-
-            // Load genre-to-show mapping in one query
-            var genreShowMap = _db.Genres
-                .Where(g => g.genretext != null && g.show != null)
-                .Select(g => new { ShowId = g.show.Id, GenreTextId = g.genretext.Id })
-                .ToList();
-            _logger.LogDebug($"PERF[AiringAroundNow] Genre map loaded ({genreShowMap.Count} entries): {sw.ElapsedMilliseconds}ms");
-
-            // Build the set of relevant show IDs in memory from user's positive selections
-            var selectedNetworkIds = maps.Network.Where(n => n.Value).Select(n => n.Key).ToHashSet();
-            var selectedWebNetworkIds = maps.WebNetwork.Where(n => n.Value).Select(n => n.Key).ToHashSet();
-            var selectedTypeIds = maps.Type.Where(t => t.Value).Select(t => t.Key).ToHashSet();
-            var selectedLangIds = maps.Language.Where(l => l.Value).Select(l => l.Key).ToHashSet();
-            var selectedCountryIds = maps.Country.Where(c => c.Value).Select(c => c.Key).ToHashSet();
-            var selectedGenreTextIds = maps.Genre.Where(g => g.Value).Select(g => g.Key).ToHashSet();
+            // Build the set of relevant show IDs from the user's positive selections.
+            var selectedNetworkIds = maps.Network.Where(n => n.Value).Select(n => n.Key).ToList();
+            var selectedWebNetworkIds = maps.WebNetwork.Where(n => n.Value).Select(n => n.Key).ToList();
+            var selectedTypeIds = maps.Type.Where(t => t.Value).Select(t => t.Key).ToList();
+            var selectedLangIds = maps.Language.Where(l => l.Value).Select(l => l.Key).ToList();
+            var selectedCountryIds = maps.Country.Where(c => c.Value).Select(c => c.Key).ToList();
+            var selectedGenreTextIds = maps.Genre.Where(g => g.Value).Select(g => g.Key).ToList();
 
             var relevantShowIds = new HashSet<int>();
 
@@ -306,22 +286,31 @@ namespace Showlist2026.Services
             foreach (var sf in showFilters.Where(s => s.Value))
                 relevantShowIds.Add(sf.Key);
 
-            // Match shows against all filter types in a single pass
-            foreach (var s in allShowFks)
+            // Matching runs in the database. This used to load a row for EVERY show plus EVERY
+            // show/genre link (the whole TVMaze mirror) on each call - and this backs Airing
+            // Around Now, the Home page's "tonight" list and the Calendar.
+            if (selectedNetworkIds.Count + selectedWebNetworkIds.Count + selectedTypeIds.Count
+                + selectedLangIds.Count + selectedCountryIds.Count > 0)
             {
-                if (s.NetworkId.HasValue && selectedNetworkIds.Contains(s.NetworkId.Value)) { relevantShowIds.Add(s.Id); continue; }
-                if (s.WebNetworkId.HasValue && selectedWebNetworkIds.Contains(s.WebNetworkId.Value)) { relevantShowIds.Add(s.Id); continue; }
-                if (s.TypeId.HasValue && selectedTypeIds.Contains(s.TypeId.Value)) { relevantShowIds.Add(s.Id); continue; }
-                if (s.LanguageId.HasValue && selectedLangIds.Contains(s.LanguageId.Value)) { relevantShowIds.Add(s.Id); continue; }
-                if (s.NetCountryId.HasValue && selectedCountryIds.Contains(s.NetCountryId.Value)) { relevantShowIds.Add(s.Id); continue; }
-                if (s.WebCountryId.HasValue && selectedCountryIds.Contains(s.WebCountryId.Value)) { relevantShowIds.Add(s.Id); continue; }
+                relevantShowIds.UnionWith(_db.Shows
+                    .Where(s => (s.Networks != null && selectedNetworkIds.Contains(s.Networks.Id))
+                        || (s.WebNetworks != null && selectedWebNetworkIds.Contains(s.WebNetworks.Id))
+                        || (s.Types != null && selectedTypeIds.Contains(s.Types.Id))
+                        || (s.Languages != null && selectedLangIds.Contains(s.Languages.Id))
+                        || (s.Networks != null && s.Networks.country != null && selectedCountryIds.Contains(s.Networks.country.Id))
+                        || (s.WebNetworks != null && s.WebNetworks.country != null && selectedCountryIds.Contains(s.WebNetworks.country.Id)))
+                    .Select(s => s.Id)
+                    .ToList());
             }
 
-            // Match genres
             if (selectedGenreTextIds.Count > 0)
-                foreach (var g in genreShowMap)
-                    if (selectedGenreTextIds.Contains(g.GenreTextId))
-                        relevantShowIds.Add(g.ShowId);
+            {
+                relevantShowIds.UnionWith(_db.Genres
+                    .Where(g => g.genretext != null && g.show != null && selectedGenreTextIds.Contains(g.genretext.Id))
+                    .Select(g => g.show.Id)
+                    .Distinct()
+                    .ToList());
+            }
 
             _logger.LogDebug($"PERF[AiringAroundNow] Relevant shows computed ({relevantShowIds.Count} shows): {sw.ElapsedMilliseconds}ms");
 
@@ -330,6 +319,7 @@ namespace Showlist2026.Services
             var relevantShowIdsList = relevantShowIds.ToList();
             var selectedEps = _db.Episodes
                 .Where(a => a.AirDateOffset2 >= min && a.AirDateOffset2 <= max
+                && (includeWatched || !a.Watched)
                 && (firstshowOnly == false ||
                     (a.number == 1 && a.season == 1)
                     )
@@ -351,6 +341,7 @@ namespace Showlist2026.Services
             var recentMin = min > ninetyDaysAgo ? min : ninetyDaysAgo;
             var newShowEps = _db.Episodes
                 .Where(a => a.AirDateOffset2 >= recentMin && a.AirDateOffset2 <= max
+                && (includeWatched || !a.Watched)
                 && a.number == 1 && a.season == 1
                 && !relevantShowIdsList.Contains(a.show.Id)
                 )
@@ -375,6 +366,7 @@ namespace Showlist2026.Services
                 {
                     ignoredEps = _db.Episodes
                         .Where(a => a.AirDateOffset2 >= min && a.AirDateOffset2 <= max
+                            && (includeWatched || !a.Watched)
                             && ignoredShowIds.Contains(a.show.Id))
                         .Include(s => s.show)
                         .Include(s => s.show.Languages)
@@ -389,12 +381,8 @@ namespace Showlist2026.Services
             var eps = selectedEps.Concat(newShowEps).Concat(ignoredEps).ToList();
             _logger.LogDebug($"PERF[AiringAroundNow] Total episodes ({eps.Count} eps): {sw.ElapsedMilliseconds}ms");
 
-            // Filter out watched episodes in memory
-            if (!includeWatched)
-                eps = eps.Where(e => !e.Watched).ToList();
-            _logger.LogDebug($"PERF[AiringAroundNow] After watched filter ({eps.Count} eps): {sw.ElapsedMilliseconds}ms");
 
-            // Attach genres to shows in memory using the genreShowMap we already loaded
+            // Attach genres to the shows being returned
             var showIds = eps.Where(e => e.show != null).Select(e => e.show.Id).Distinct().ToHashSet();
             var genresForShows = _db.Genres
                 .Include(g => g.genretext)
@@ -424,7 +412,7 @@ namespace Showlist2026.Services
                 EpFilters.Add(ef);
             }
 
-            // Watched episodes already excluded at DB level
+            // Watched episodes were already excluded in the queries (unless includeWatched)
             IEnumerable<EpFilter> filtered;
             if (includeIgnored)
             {
@@ -572,72 +560,33 @@ namespace Showlist2026.Services
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
 
-            // Shows the user has already made a decision on (wanted or unwanted)
-            var decidedShowIds = _db.Shows
-                .Where(s => s.Wanted != null)
-                .Select(s => s.Id)
-                .ToHashSet();
-            _logger.LogDebug($"PERF[UndecidedShows] Decided shows loaded ({decidedShowIds.Count}): {sw.ElapsedMilliseconds}ms");
-
             // Load user filter exclusions directly from main entity tables
             var maps = LoadFilterMaps(_db);
 
-            // Build sets of excluded IDs from filters
-            var excludedNetworkIds = maps.Network.Where(n => !n.Value).Select(n => n.Key).ToHashSet();
-            var excludedWebNetworkIds = maps.WebNetwork.Where(n => !n.Value).Select(n => n.Key).ToHashSet();
-            var excludedTypeIds = maps.Type.Where(t => !t.Value).Select(t => t.Key).ToHashSet();
-            var excludedLangIds = maps.Language.Where(l => !l.Value).Select(l => l.Key).ToHashSet();
-            var excludedCountryIds = maps.Country.Where(c => !c.Value).Select(c => c.Key).ToHashSet();
-            var excludedGenreTextIds = maps.Genre.Where(g => !g.Value).Select(g => g.Key).ToHashSet();
+            var excludedNetworkIds = maps.Network.Where(n => !n.Value).Select(n => n.Key).ToList();
+            var excludedWebNetworkIds = maps.WebNetwork.Where(n => !n.Value).Select(n => n.Key).ToList();
+            var excludedTypeIds = maps.Type.Where(t => !t.Value).Select(t => t.Key).ToList();
+            var excludedLangIds = maps.Language.Where(l => !l.Value).Select(l => l.Key).ToList();
+            var excludedCountryIds = maps.Country.Where(c => !c.Value).Select(c => c.Key).ToList();
+            var excludedGenreTextIds = maps.Genre.Where(g => !g.Value).Select(g => g.Key).ToList();
             _logger.LogDebug($"PERF[UndecidedShows] Filters loaded: {sw.ElapsedMilliseconds}ms");
 
-            // Load all show FK IDs for filter matching
-            var allShowFks = _db.Shows
-                .Select(s => new {
-                    s.Id,
-                    NetworkId = s.Networks != null ? (int?)s.Networks.Id : null,
-                    WebNetworkId = s.WebNetworks != null ? (int?)s.WebNetworks.Id : null,
-                    TypeId = s.Types != null ? (int?)s.Types.Id : null,
-                    LanguageId = s.Languages != null ? (int?)s.Languages.Id : null,
-                    NetCountryId = s.Networks != null && s.Networks.country != null ? (int?)s.Networks.country.Id : null,
-                    WebCountryId = s.WebNetworks != null && s.WebNetworks.country != null ? (int?)s.WebNetworks.country.Id : null
-                }).ToList();
-
-            // Genre-to-show mapping
-            var genreShowMap = _db.Genres
-                .Where(g => g.genretext != null && g.show != null)
-                .Select(g => new { ShowId = g.show.Id, GenreTextId = g.genretext.Id })
-                .ToList();
-
-            // Build set of shows excluded by genre
-            var genreExcludedShowIds = new HashSet<int>();
-            if (excludedGenreTextIds.Count > 0)
-                foreach (var g in genreShowMap)
-                    if (excludedGenreTextIds.Contains(g.GenreTextId))
-                        genreExcludedShowIds.Add(g.ShowId);
-
-            // Filter: undecided shows that are NOT excluded by any filter
-            var eligibleShowIds = new HashSet<int>();
-            foreach (var s in allShowFks)
-            {
-                if (decidedShowIds.Contains(s.Id)) continue;
-                if (s.NetworkId.HasValue && excludedNetworkIds.Contains(s.NetworkId.Value)) continue;
-                if (s.WebNetworkId.HasValue && excludedWebNetworkIds.Contains(s.WebNetworkId.Value)) continue;
-                if (s.TypeId.HasValue && excludedTypeIds.Contains(s.TypeId.Value)) continue;
-                if (s.LanguageId.HasValue && excludedLangIds.Contains(s.LanguageId.Value)) continue;
-                if (s.NetCountryId.HasValue && excludedCountryIds.Contains(s.NetCountryId.Value)) continue;
-                if (s.WebCountryId.HasValue && excludedCountryIds.Contains(s.WebCountryId.Value)) continue;
-                if (genreExcludedShowIds.Contains(s.Id)) continue;
-                eligibleShowIds.Add(s.Id);
-            }
-            _logger.LogDebug($"PERF[UndecidedShows] Eligible shows computed ({eligibleShowIds.Count}): {sw.ElapsedMilliseconds}ms");
-
-            // Get S01E01 episodes for eligible shows
-            var eligibleShowIdsList = eligibleShowIds.ToList();
+            // S01E01 of every undecided show not excluded by any filter, in ONE query. This used to
+            // load a row for every show and every show/genre link, compute the eligible set in
+            // memory (most of the TVMaze mirror) and send that whole id list back as a parameter.
+            var now = DateTimeOffset.UtcNow;
             var eps = _db.Episodes
                 .Where(a => a.number == 1 && a.season == 1
-                    && a.AirDateOffset2 < DateTimeOffset.UtcNow
-                    && eligibleShowIdsList.Contains(a.show.Id))
+                    && a.AirDateOffset2 < now
+                    && a.show != null
+                    && a.show.Wanted == null
+                    && (a.show.Networks == null || !excludedNetworkIds.Contains(a.show.Networks.Id))
+                    && (a.show.WebNetworks == null || !excludedWebNetworkIds.Contains(a.show.WebNetworks.Id))
+                    && (a.show.Types == null || !excludedTypeIds.Contains(a.show.Types.Id))
+                    && (a.show.Languages == null || !excludedLangIds.Contains(a.show.Languages.Id))
+                    && (a.show.Networks == null || a.show.Networks.country == null || !excludedCountryIds.Contains(a.show.Networks.country.Id))
+                    && (a.show.WebNetworks == null || a.show.WebNetworks.country == null || !excludedCountryIds.Contains(a.show.WebNetworks.country.Id))
+                    && !a.show.Genres.Any(g => g.genretext != null && excludedGenreTextIds.Contains(g.genretext.Id)))
                 .Include(s => s.show)
                 .Include(s => s.show.Languages)
                 .Include(s => s.show.Types)

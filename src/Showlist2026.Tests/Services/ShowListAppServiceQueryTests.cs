@@ -54,6 +54,42 @@ public class ShowListAppServiceQueryTests
     }
 
     [Fact]
+    public void AiringAroundNow_IncludesMidSeasonEpisodes_ForShowsSelectedThroughEachFilterDimension()
+    {
+        // Uses S02E05 (not premieres): S01E01s are picked up by the separate "new show" query
+        // regardless, so they can't prove the network/genre/country relevance matching works.
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var genre = TestData.NewGenreText("Drama", wanted: true);
+            var byGenre = TestData.NewShow("By Genre");
+            byGenre.Genres = new List<Showlist2026.Entities.Genre> { new() { genretext = genre, show = byGenre } };
+            var shows = new[]
+            {
+                TestData.NewShow("By Type", type: TestData.NewType("Scripted", wanted: true)),
+                TestData.NewShow("By Network", network: TestData.NewNetwork("AMC", wanted: true)),
+                TestData.NewShow("By WebNetwork", webNetwork: TestData.NewWebNetwork("Netflix", wanted: true)),
+                TestData.NewShow("By Language", language: TestData.NewLanguage("English", wanted: true)),
+                TestData.NewShow("By NetCountry", network: TestData.NewNetwork("Canal+",
+                    country: new Showlist2026.Entities.Country { code = "FR", name = "FR", Wanted = true })),
+                TestData.NewShow("By WebCountry", webNetwork: TestData.NewWebNetwork("Hulu",
+                    country: new Showlist2026.Entities.Country { code = "GB", name = "GB", Wanted = true })),
+                byGenre,
+                TestData.NewShow("Unrelated", network: TestData.NewNetwork("Other")),
+            };
+            foreach (var sh in shows) TestData.NewEpisode(sh, 2, 5, DateTimeOffset.UtcNow);
+            ctx.Shows.AddRange(shows);
+            ctx.SaveChanges();
+        }
+
+        var names = TestFactory.CreateAppService(db).AiringAroundNowForUser(daysminus: -1, daysplus: 1)
+            .Select(r => r.ep.show!.name).OrderBy(n => n).ToArray();
+
+        Assert.Equal(new[] { "By Genre", "By Language", "By NetCountry", "By Network", "By Type",
+            "By WebCountry", "By WebNetwork" }, names);
+    }
+
+    [Fact]
     public void AiringAroundNow_ExcludesIgnoredShow_UnlessIncludeIgnoredRequested()
     {
         using var db = new TestDb();
@@ -162,6 +198,33 @@ public class ShowListAppServiceQueryTests
         var results = service.UndecidedShows();
 
         Assert.Empty(results);
+    }
+
+    [Fact]
+    public void UndecidedShows_ExcludesByEveryFilterDimension_ButKeepsUnfilteredShows()
+    {
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var past = DateTimeOffset.UtcNow.AddDays(-1);
+            var badCountryA = new Showlist2026.Entities.Country { code = "XA", name = "XA", Wanted = false };
+            var badCountryB = new Showlist2026.Entities.Country { code = "XB", name = "XB", Wanted = false };
+            var shows = new[]
+            {
+                TestData.NewShow("By Type", type: TestData.NewType("Reality", wanted: false)),
+                TestData.NewShow("By WebNetwork", webNetwork: TestData.NewWebNetwork("BadWeb", wanted: false)),
+                TestData.NewShow("By Language", language: TestData.NewLanguage("Klingon", wanted: false)),
+                TestData.NewShow("By NetCountry", network: TestData.NewNetwork("N", country: badCountryA)),
+                TestData.NewShow("By WebCountry", webNetwork: TestData.NewWebNetwork("W", country: badCountryB)),
+                TestData.NewShow("Keep Me", network: TestData.NewNetwork("Fine Net")),
+            };
+            foreach (var sh in shows) TestData.NewEpisode(sh, 1, 1, past);
+            ctx.Shows.AddRange(shows);
+            ctx.SaveChanges();
+        }
+
+        var result = Assert.Single(TestFactory.CreateAppService(db).UndecidedShows());
+        Assert.Equal("Keep Me", result.ep.show!.name);
     }
 
     [Fact]
