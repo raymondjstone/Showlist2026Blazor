@@ -1,5 +1,6 @@
 @rendermode InteractiveServer
 @inject IShowListAppService AppService
+@inject Microsoft.Extensions.Logging.ILogger<ShowSearch> Logger
 @inject NavigationManager Nav
 @implements IDisposable
 
@@ -43,19 +44,24 @@
         debounceTimer.AutoReset = false;
         debounceTimer.Elapsed += async (s, e) =>
         {
-            await InvokeAsync(() =>
+            // async lambda on a timer = async void: an exception escaping it (a DB error in the
+            // search, or the timer firing just after the component was disposed) is rethrown on
+            // the thread pool and terminates the whole server process. Contain it here.
+            try
             {
-                if (searchText.Length >= 2)
+                await InvokeAsync(() =>
                 {
-                    results = AppService.showlist(searchText, 25);
-                }
-                else
-                {
-                    results = null;
-                }
-                selectedIndex = -1;
-                StateHasChanged();
-            });
+                    results = (searchText?.Length ?? 0) >= 2
+                        ? AppService.showlist(searchText, 25)
+                        : null;
+                    selectedIndex = -1;
+                    StateHasChanged();
+                });
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Show search failed for '{SearchText}'", searchText);
+            }
         };
     }
 
