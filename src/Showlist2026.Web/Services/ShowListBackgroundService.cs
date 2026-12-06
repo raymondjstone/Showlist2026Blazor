@@ -975,8 +975,10 @@ namespace Showlist2026.Services
         {
             try
             {
+                // Wanted filter in SQL: this used to load every folder-less show - most of the
+                // TVMaze mirror, with networks/countries, tracked - and keep the wanted ones.
                 List<Show> slist = _db.Shows
-                    .Where(s => String.IsNullOrEmpty(s.FolderName))
+                    .Where(s => s.Wanted == true && String.IsNullOrEmpty(s.FolderName))
                     .Include(s => s.WebNetworks)
                     .Include(s => s.Networks)
                     .Include(s => s.Networks.country)
@@ -985,7 +987,7 @@ namespace Showlist2026.Services
 
                 string rootfolder = _options.TvNameListPath;
 
-                foreach (Show s in slist.Where(sh => sh.Wanted == true).OrderByDescending(s => s.updated))
+                foreach (Show s in slist.OrderByDescending(s => s.updated))
                 {
                     // Candidates in priority order. Only the show's OWN network/web-network
                     // country codes are tried - trying every country in the DB meant e.g. both
@@ -1015,7 +1017,9 @@ namespace Showlist2026.Services
             }
             catch (Exception e)
             {
-                _logger.LogError("FolderName for shows job failed " + e.Message);
+                _logger.LogError(e, "FolderName for shows job failed");
+                await _db.SaveChangesAsync(); // keep the folders already found
+                return false;
             }
             await _db.SaveChangesAsync();
             return true;
