@@ -2595,10 +2595,7 @@ namespace Showlist2026.Services
                     }
 
                     // Fallback to HTML scraping (requires user to be logged in - won't work server-side)
-                    var searchUrl = site.URLTemplate
-                        .Replace("{URLSearchTerm}", Uri.EscapeDataString(show.URLSearchTerm))
-                        .Replace("{URLSearchTermNameOnly}", Uri.EscapeDataString(show.URLSearchTermNameOnly))
-                        .Replace("{URLSearchTermGeekSeek}", Uri.EscapeDataString(show.URLSearchTermGeekSeek));
+                    var searchUrl = site.BuildSearchUrl(show);
 
                     crawledInfo.Url = searchUrl;
 

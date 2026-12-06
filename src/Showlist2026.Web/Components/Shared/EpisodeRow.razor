@@ -34,10 +34,7 @@
             {
                 foreach (var z in Episode.TvSites.Where(a => a.Active))
                 {
-                    var url = z.URLTemplate
-                        .Replace("{URLSearchTerm}", Episode.ep.show.URLSearchTerm)
-                        .Replace("{URLSearchTermNameOnly}", Episode.ep.show.URLSearchTermNameOnly)
-                        .Replace("{URLSearchTermGeekSeek}", Episode.ep.show.URLSearchTermGeekSeek);
+                    var url = z.BuildSearchUrl(Episode.ep.show);
                     <a href="@url" target="_blank"><i class="fa-solid fa-magnifying-glass"></i></a>
                 }
             }

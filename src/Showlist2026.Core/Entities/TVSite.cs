@@ -39,6 +39,22 @@ namespace Showlist2026.Entities
         /// If not set, will try to derive from URLTemplate or ApiBaseUrl.
         /// </summary>
         public string? RssBaseUrl { get; set; }
+        /// <summary>
+        /// Fills this site's URL template for <paramref name="show"/>. The search text is
+        /// URL-escaped: a custom FolderName such as "Law &amp; Order SVU" used to go in raw, so the
+        /// site received "q=Law" (and spaces/% were left unescaped too). {URLSearchTerm} keeps
+        /// its "?t=5000" suffix as a real query string rather than escaping it into the term.
+        /// </summary>
+        public string BuildSearchUrl(Show show)
+        {
+            if (string.IsNullOrEmpty(URLTemplate)) return "";
+            var term = Uri.EscapeDataString(show.URLSearchTermNameOnly ?? "");
+            return URLTemplate
+                .Replace("{URLSearchTerm}", term + "?t=5000")
+                .Replace("{URLSearchTermNameOnly}", term)
+                .Replace("{URLSearchTermGeekSeek}", Uri.EscapeDataString(show.URLSearchTermGeekSeek ?? ""));
+        }
+
         // <a href="https://nzbplanet.net/search/@Model.show.URLSearchTerm" target="_blank">nzbplanet.net</a>
         // <a href="https://nzbgeek.info/geekseek.php?moviesgeekseek=1&c=5000&browseincludewords=@Model.show.URLSearchTermGeekSeek" target="_blank">geekseek</a>
     }

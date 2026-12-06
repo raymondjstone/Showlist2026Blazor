@@ -225,3 +225,31 @@ public class BugFixRegressionRound3Tests
         Assert.Null(verify.Episodes.Single().AirDateOffset2);
     }
 }
+
+public class TvSiteSearchUrlTests
+{
+    [Fact]
+    public void BuildSearchUrl_EscapesACustomFolderName()
+    {
+        // Regression: the folder name went into the link raw, so "Law & Order SVU" sent "q=Law".
+        var show = TestData.NewShow("Law & Order: SVU", folderName: "Law & Order SVU");
+        var site = new TVSite { URLTemplate = "https://x.test/search?q={URLSearchTermNameOnly}&t=5000" };
+
+        Assert.Equal("https://x.test/search?q=Law%20%26%20Order%20SVU&t=5000", site.BuildSearchUrl(show));
+    }
+
+    [Fact]
+    public void BuildSearchUrl_KeepsTheTvCategorySuffix_ForURLSearchTerm()
+    {
+        var show = TestData.NewShow("Doctor Who", folderName: "Doctor Who 2005");
+        var site = new TVSite { URLTemplate = "https://x.test/search/{URLSearchTerm}" };
+
+        Assert.Equal("https://x.test/search/Doctor%20Who%202005?t=5000", site.BuildSearchUrl(show));
+    }
+
+    [Fact]
+    public void BuildSearchUrl_ReturnsEmpty_WhenTheSiteHasNoTemplate()
+    {
+        Assert.Equal("", new TVSite { URLTemplate = null }.BuildSearchUrl(TestData.NewShow("Any")));
+    }
+}

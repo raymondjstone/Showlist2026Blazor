@@ -482,10 +482,7 @@ else
         {
             foreach (var z in TvSites.Where(a => a.Active))
             {
-                var url = z.URLTemplate
-                    .Replace("{URLSearchTerm}", show.URLSearchTerm)
-                    .Replace("{URLSearchTermNameOnly}", show.URLSearchTermNameOnly)
-                    .Replace("{URLSearchTermGeekSeek}", show.URLSearchTermGeekSeek);
+                var url = z.BuildSearchUrl(show);
                 <a href="@url" target="_blank" class="me-2">@z.Name</a>
             }
         }
