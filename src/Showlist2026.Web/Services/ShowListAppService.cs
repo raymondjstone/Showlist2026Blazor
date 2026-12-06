@@ -469,6 +469,14 @@ namespace Showlist2026.Services
             public required Dictionary<int, bool> Country { get; init; }
         }
 
+        // Show id -> Wanted for every decided show. Projected: the previous
+        // Shows.Where(...).ToDictionary(...) can't be translated to a two-column SELECT, so it
+        // loaded (and tracked) every decided show's full row, summaries included.
+        private static Dictionary<int, bool> LoadShowDecisions(ShowlistDbContext db) =>
+            db.Shows.Where(s => s.Wanted != null)
+                .Select(s => new { s.Id, Wanted = s.Wanted!.Value })
+                .ToDictionary(s => s.Id, s => s.Wanted);
+
         // Loads the user's include/exclude selections for every filterable entity in one place.
         private static FilterMaps LoadFilterMaps(ShowlistDbContext db) => new()
         {
@@ -731,8 +739,7 @@ namespace Showlist2026.Services
             _db.GenreTexts.ToList();
 
             var tvsites = TvSites();
-            var showFilterMap = _db.Shows.Where(s => s.Wanted != null)
-                .ToDictionary(s => s.Id, s => s.Wanted.Value);
+            var showFilterMap = LoadShowDecisions(_db);
 
             // Get total aired episode counts per show and watched counts
             var airedCountsByShow = _db.Episodes
@@ -828,8 +835,7 @@ namespace Showlist2026.Services
             var fromDate = min.UtcDateTime.Date;
             var eps = eps1.Where(a => a.ShowStart >= fromDate && a.ShowStart <= max.UtcDateTime).ToList();
 
-            var showFilterMap = _db.Shows.Where(s => s.Wanted != null)
-                .ToDictionary(s => s.Id, s => s.Wanted.Value);
+            var showFilterMap = LoadShowDecisions(_db);
             var maps = LoadFilterMaps(_db);
 
             List<ShowFilter> EpFilters = new List<ShowFilter>(eps.Count);
@@ -1230,8 +1236,7 @@ namespace Showlist2026.Services
             _db.GenreTexts.ToList();
 
             // 7. Build EpFilter list
-            var showFilterMap = _db.Shows.Where(s => s.Wanted != null)
-                .ToDictionary(s => s.Id, s => s.Wanted.Value);
+            var showFilterMap = LoadShowDecisions(_db);
             var maps = LoadFilterMaps(_db);
 
             var tvsites = TvSites();
@@ -1301,8 +1306,7 @@ namespace Showlist2026.Services
             _db.GenreTexts.ToList();
 
             // Load user filter data for filter buttons
-            var showFilterMap = _db.Shows.Where(s => s.Wanted != null)
-                .ToDictionary(s => s.Id, s => s.Wanted.Value);
+            var showFilterMap = LoadShowDecisions(_db);
             var maps = LoadFilterMaps(_db);
 
             var tvsites = TvSites();
