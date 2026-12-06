@@ -1344,10 +1344,16 @@ namespace Showlist2026.Services
         /// default collation). Tracked, so callers can mutate and persist on SaveChanges.
         /// Replaces a per-file "SELECT ... WHERE Name = @n" query during the scan.
         /// </summary>
-        private Dictionary<string, TouchFile> LoadTouchFilesByName()
+        private Dictionary<string, TouchFile> LoadTouchFilesByName(IEnumerable<string>? onlyNames = null)
         {
             var map = new Dictionary<string, TouchFile>(StringComparer.OrdinalIgnoreCase);
-            foreach (var t in _db.TouchFiles.Where(t => t.Name != null).ToList())
+            var query = _db.TouchFiles.Where(t => t.Name != null);
+            if (onlyNames != null)
+            {
+                var names = onlyNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                query = query.Where(t => names.Contains(t.Name!));
+            }
+            foreach (var t in query.ToList())
                 map.TryAdd(t.Name!, t);
             return map;
         }
@@ -1365,11 +1371,6 @@ namespace Showlist2026.Services
         private async Task<bool> ShowDownloadedJobCore()
         {
             var foundShowFolder = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var UserShows = _db.Shows.Where(s => s.Wanted == true).AsNoTracking().ToList();
-            var FolderAliases = _db.ShowFolderAliases.Include(a => a.Show).ToList();
-            var episodesByShow = BuildEpisodeLookup(RelevantShowIds(UserShows, FolderAliases));
-            var touchFilesByName = LoadTouchFilesByName();
-            var existingFolderNames = LoadTouchFolderNames();
             var dirs = _db.TVDirectories
                 .Where(d => d.DaysToScan != 0)
                 .OrderByDescending(d =>d.MinFileSize)
@@ -1390,6 +1391,20 @@ namespace Showlist2026.Services
                 _logger.LogWarning(e, "Failed to scan TV directories");
             }
             _logger.LogInformation("ShowDownloadedJob: {FileCount} files to scan", filesToScan.Count);
+
+            // This runs every 10 minutes and usually finds nothing new. It used to load every
+            // TouchFile ever recorded plus every episode of every wanted show before even looking
+            // at the disk; now the directories are listed first and the lookups are sized to
+            // what was found.
+            if (filesToScan.Count == 0)
+                return true;
+
+            var UserShows = _db.Shows.Where(s => s.Wanted == true).AsNoTracking().ToList();
+            var FolderAliases = _db.ShowFolderAliases.Include(a => a.Show).ToList();
+            var episodesByShow = BuildEpisodeLookup(RelevantShowIds(UserShows, FolderAliases));
+            var touchFilesByName = LoadTouchFilesByName(filesToScan.Select(f => f.Name));
+            var existingFolderNames = LoadTouchFolderNames();
+
             int filenum = 0;
             foreach (var f in filesToScan)
             {
