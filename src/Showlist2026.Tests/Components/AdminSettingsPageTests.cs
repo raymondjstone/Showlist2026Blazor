@@ -58,6 +58,36 @@ public class AdminSettingsPageTests : BunitContext
     }
 
     [Fact]
+    public void SavingASetting_ReloadsConfiguration_SoNoRestartIsNeeded()
+    {
+        var counter = new CountingSource();
+        IConfiguration config = new ConfigurationBuilder().Add(counter).Build();
+        Services.AddSingleton(config); // replaces the constructor's registration
+        var loadsBefore = counter.Loads;
+
+        var cut = Render<AdminSettings>();
+        var row = cut.FindAll("tr").First(r => r.TextContent.Contains("Showlist:TvNameListPath"));
+        row.QuerySelector("input.form-control-sm")!.Change(@"D:\CustomTvList\");
+        row = cut.FindAll("tr").First(r => r.TextContent.Contains("Showlist:TvNameListPath"));
+        row.QuerySelector("button.btn-outline-primary")!.Click();
+
+        Assert.True(counter.Loads > loadsBefore);
+        Assert.Contains("applies from the next page load", cut.Markup);
+    }
+
+    private sealed class CountingSource : IConfigurationSource, IConfigurationProvider
+    {
+        public int Loads { get; private set; }
+        public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
+        public void Load() => Loads++;
+        public bool TryGet(string key, out string? value) { value = null; return false; }
+        public void Set(string key, string? value) { }
+        public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() =>
+            new Microsoft.Extensions.Primitives.CancellationChangeToken(CancellationToken.None);
+        public IEnumerable<string> GetChildKeys(IEnumerable<string> earlierKeys, string? parentPath) => earlierKeys;
+    }
+
+    [Fact]
     public void DismissingTheStatusMessage_HidesTheAlert()
     {
         var cut = Render<AdminSettings>();

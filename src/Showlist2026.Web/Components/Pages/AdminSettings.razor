@@ -68,7 +68,7 @@
                                 {
                                     "Database" => "bg-primary",
                                     "Environment" => "bg-info",
-                                    "User Secrets" => "bg-warning text-dark",
+                                    "appsettings / User Secrets" => "bg-warning text-dark",
                                     _ => "bg-secondary"
                                 };
                             }
@@ -166,7 +166,7 @@
         else if (!string.IsNullOrEmpty(envValue))
             source = "Environment";
         else if (!string.IsNullOrEmpty(currentValue) && currentValue != defaultValue)
-            source = "User Secrets";
+            source = "appsettings / User Secrets"; // configuration can't say which of the two
         else
             source = "Default";
 
@@ -210,7 +210,8 @@
             });
         }
         await db.SaveChangesAsync();
-        statusMessage = $"Saved '{setting.Key}' to database. Restart the app for changes to take effect.";
+        ReloadConfiguration();
+        statusMessage = $"Saved '{setting.Key}' to database. It applies from the next page load or job run.";
         LoadSettings();
     }
 
@@ -223,8 +224,17 @@
             db.AppSettings.Remove(existing);
             await db.SaveChangesAsync();
         }
-        statusMessage = $"Removed DB override for '{setting.Key}'. Restart the app for changes to take effect.";
+        ReloadConfiguration();
+        statusMessage = $"Removed DB override for '{setting.Key}'. It applies from the next page load or job run.";
         LoadSettings();
+    }
+
+    // Re-reads every configuration source, including the database overrides; services take
+    // their options as per-scope snapshots, so the change is picked up without a restart.
+    private void ReloadConfiguration()
+    {
+        if (Configuration is IConfigurationRoot root)
+            root.Reload();
     }
 
     private string MaskConnectionString(string cs)

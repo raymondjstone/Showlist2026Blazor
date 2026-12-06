@@ -1459,14 +1459,21 @@ namespace Showlist2026.Services
             stats.ActiveShows = wantedShows.Count(s => s.status != null && s.status != "Ended");
             stats.CompletedShows = wantedShows.Count(s => s.status == "Ended");
 
+            // Only the columns the page uses: loading full Episode + Show entities pulled every
+            // watched episode's summary (varchar(MAX)) and its show row just to count them.
             var watchedEps = _db.Episodes
                 .Where(e => e.Watched)
-                .Include(e => e.show)
-                .AsNoTracking()
+                .Select(e => new
+                {
+                    ShowId = e.show == null ? (int?)null : e.show.Id,
+                    ShowName = e.show == null ? null : e.show.name,
+                    e.runtime,
+                    e.AirDateOffset2
+                })
                 .ToList();
 
             stats.TotalEpisodesWatched = watchedEps.Count;
-            stats.TotalWatchTimeMinutes = watchedEps.Sum(e => e.runtimeinmins);
+            stats.TotalWatchTimeMinutes = watchedEps.Sum(e => Episode.RuntimeMinutes(e.runtime));
 
             // Episodes per month
             var byMonth = watchedEps
@@ -1479,19 +1486,18 @@ namespace Showlist2026.Services
 
             // Genre breakdown
             var watchedShowIds = watchedEps
-                .Where(e => e.show != null)
-                .Select(e => e.show.Id)
-                .Distinct()
+                .Where(e => e.ShowId != null)
+                .Select(e => e.ShowId!.Value)
                 .ToHashSet();
 
             var genres = _db.Genres
-                .Include(g => g.genretext)
-                .Include(g => g.show)
                 .Where(g => g.show != null && watchedShowIds.Contains(g.show.Id) && g.genretext != null)
-                .AsNoTracking()
+                .Select(g => new { g.genretext.genre, ShowId = g.show.Id })
+                .Distinct()
                 .ToList()
-                .GroupBy(g => g.genretext.genre)
-                .ToDictionary(g => g.Key, g => g.Select(x => x.show.Id).Distinct().Count());
+                .Where(g => g.genre != null)
+                .GroupBy(g => g.genre)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.ShowId).Distinct().Count());
             stats.GenreBreakdown = genres;
 
             // Total episode count per watched show in ONE query.
@@ -1504,12 +1510,12 @@ namespace Showlist2026.Services
 
             // Most watched shows
             stats.MostWatchedShows = watchedEps
-                .Where(e => e.show != null)
-                .GroupBy(e => e.show.Id)
+                .Where(e => e.ShowId != null)
+                .GroupBy(e => e.ShowId!.Value)
                 .Select(g => new ShowWatchStat
                 {
                     ShowId = g.Key,
-                    ShowName = g.First().show.name ?? "",
+                    ShowName = g.First().ShowName ?? "",
                     EpisodesWatched = g.Count(),
                     TotalEpisodes = totalEpsByShow.TryGetValue(g.Key, out var tc) ? tc : 0
                 })
@@ -1994,22 +2000,24 @@ namespace Showlist2026.Services
                 var schedule = await ($"{_options.TvMazeBaseUrl}/schedule")
                     .GetJsonAsync<List<System.Text.Json.JsonElement>>();
 
-                // Map TVMaze show id -> local DB id in a single query (avoids an N+1
-                // FirstOrDefault per schedule item below).
-                var localIdByShowId = _db.Shows
-                    .Select(s => new { s.showid, s.Id })
-                    .ToList()
+                // Look up only the shows on today's schedule. The local DB mirrors all of TVMaze,
+                // so the previous "every show's ids" maps read tens of thousands of rows per page
+                // load. Duplicate rows resolve to the lowest local Id (as LocalShowIdsForTvMazeIds
+                // does) rather than whichever row SQL returned first.
+                var scheduleIds = schedule
+                    .Where(i => i.TryGetProperty("show", out var se) && se.TryGetProperty("id", out _))
+                    .Select(i => i.GetProperty("show").GetProperty("id").GetInt64())
+                    .Distinct()
+                    .ToList();
+                var localRows = _db.Shows
+                    .Where(s => scheduleIds.Contains(s.showid))
+                    .Select(s => new { s.showid, s.Id, s.Wanted })
+                    .ToList();
+                var localIdByShowId = localRows
                     .GroupBy(x => x.showid)
-                    .ToDictionary(g => g.Key, g => g.First().Id);
-                var localShowIds = localIdByShowId.Keys.ToHashSet();
-                var wantedShowIds = _db.Shows
-                    .Where(s => s.Wanted == true)
-                    .Select(s => s.showid)
-                    .ToHashSet();
-                var ignoredShowIds = _db.Shows
-                    .Where(s => s.Wanted == false)
-                    .Select(s => s.showid)
-                    .ToHashSet();
+                    .ToDictionary(g => g.Key, g => g.Min(x => x.Id));
+                var wantedShowIds = localRows.Where(x => x.Wanted == true).Select(x => x.showid).ToHashSet();
+                var ignoredShowIds = localRows.Where(x => x.Wanted == false).Select(x => x.showid).ToHashSet();
                 var excludedTypes = _db.Types
                     .Where(t => t.Wanted == false)
                     .Select(t => t.type)

@@ -114,31 +114,11 @@ namespace Showlist2026.Entities
             }
         }
 
-        public int runtimeinmins
-        {
-            get
-            {
-                if (string.IsNullOrEmpty(runtime))
-                {
-                    return 60;
-                }
+        public int runtimeinmins => RuntimeMinutes(runtime);
 
-                try
-                {
-                    int x = int.Parse(runtime);
-                    if (x < 1)
-                    {
-                        return 60;
-                    }
-
-                    return x;
-                }
-                catch
-                {
-                    return 60;
-                }
-            }
-        }
+        /// <summary>Runtime in minutes, defaulting to 60 when missing, unparseable or non-positive.</summary>
+        public static int RuntimeMinutes(string? runtime) =>
+            int.TryParse(runtime, out var x) && x >= 1 ? x : 60;
 
         public string maincountrycode
         {
