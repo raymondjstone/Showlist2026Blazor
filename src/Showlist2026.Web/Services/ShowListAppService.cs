@@ -1795,11 +1795,25 @@ namespace Showlist2026.Services
 
             int imported = 0;
 
+            var selections = import.ShowSelections ?? new();
+            var watchedList = import.WatchedEpisodes ?? new();
+
+            // Load every referenced show once (was a query per row - thousands of round trips for
+            // a large export). Duplicate rows for one TVMaze id resolve to the lowest local Id,
+            // as LocalShowIdsForTvMazeIds does, instead of whichever row SQL returned first.
+            var tvMazeIds = selections.Select(x => x.TvMazeShowId)
+                .Concat(watchedList.Select(x => x.TvMazeShowId))
+                .Distinct().ToList();
+            var showsByTvMazeId = _db.Shows
+                .Where(s => tvMazeIds.Contains(s.showid))
+                .ToList()
+                .GroupBy(s => s.showid)
+                .ToDictionary(g => g.Key, g => g.OrderBy(s => s.Id).First());
+
             // Import show selections (either section may be missing from a hand-edited file)
-            foreach (var sel in import.ShowSelections ?? new())
+            foreach (var sel in selections)
             {
-                var show = _db.Shows.FirstOrDefault(s => s.showid == sel.TvMazeShowId);
-                if (show == null) continue;
+                if (!showsByTvMazeId.TryGetValue(sel.TvMazeShowId, out var show)) continue;
 
                 if (show.Wanted == null)
                 {
@@ -1813,15 +1827,26 @@ namespace Showlist2026.Services
                 }
             }
 
-            // Import watched episodes
-            foreach (var watched in import.WatchedEpisodes ?? new())
+            // Import watched episodes: one query for all episodes of the shows involved.
+            var watchedShowIds = watchedList
+                .Where(w => showsByTvMazeId.ContainsKey(w.TvMazeShowId))
+                .Select(w => showsByTvMazeId[w.TvMazeShowId].Id)
+                .Distinct().ToList();
+            var episodeLookup = new Dictionary<(int showId, long? season, long? number), Episode>();
+            if (watchedShowIds.Count > 0)
             {
-                var show = _db.Shows.FirstOrDefault(s => s.showid == watched.TvMazeShowId);
-                if (show == null) continue;
+                var eps = _db.Episodes
+                    .Where(e => watchedShowIds.Contains(e.show.Id))
+                    .Select(e => new { Episode = e, ShowId = e.show.Id })
+                    .ToList();
+                foreach (var x in eps.OrderBy(x => x.Episode.Id))
+                    episodeLookup.TryAdd((x.ShowId, x.Episode.season, x.Episode.number), x.Episode);
+            }
 
-                var episode = _db.Episodes.FirstOrDefault(e =>
-                    e.show.Id == show.Id && e.season == watched.Season && e.number == watched.EpisodeNumber);
-                if (episode == null) continue;
+            foreach (var watched in watchedList)
+            {
+                if (!showsByTvMazeId.TryGetValue(watched.TvMazeShowId, out var show)) continue;
+                if (!episodeLookup.TryGetValue((show.Id, watched.Season, watched.EpisodeNumber), out var episode)) continue;
 
                 if (!episode.Watched)
                 {
@@ -2405,6 +2430,11 @@ namespace Showlist2026.Services
             AttributesToSkip = 0
         };
 
+        private static readonly Regex SeasonFolderNameRegex =
+            new(@"^(?:(?:Season|Series|S)\s*\d+|Specials)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static bool IsSeasonFolder(string folderName) => SeasonFolderNameRegex.IsMatch(folderName.Trim());
+
         public List<DuplicateFileEntry> FindDuplicateEpisodeFiles()
         {
             using var _db = _dbFactory.CreateDbContext();
@@ -2413,6 +2443,16 @@ namespace Showlist2026.Services
                 .ToList();
 
             var allShows = _db.Shows.Where(s => s.Wanted == true).AsNoTracking().ToList();
+
+            // Folder-name and show-name lookups, built once: matching each file against the whole
+            // show list was O(files x shows). TryAdd keeps the first match, as FirstOrDefault did.
+            var showsByFolder = new Dictionary<string, Show>(StringComparer.OrdinalIgnoreCase);
+            var showsByName = new Dictionary<string, Show>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in allShows)
+            {
+                if (!string.IsNullOrWhiteSpace(s.FolderName)) showsByFolder.TryAdd(s.FolderName.Trim(), s);
+                if (!string.IsNullOrEmpty(s.name)) showsByName.TryAdd(s.name, s);
+            }
 
             var allFiles = new List<DuplicateFileEntry>();
 
@@ -2454,20 +2494,16 @@ namespace Showlist2026.Services
 
                     var dirsplit = fi.DirectoryName.ToLower().Split(Path.DirectorySeparatorChar);
                     var showFolderName = dirsplit.Last();
-                    if (dirsplit.Length >= 2 && showFolderName.StartsWith("season "))
+                    // Same season-folder forms the path import accepts: "Season 1", "S01",
+                    // "Series 2", "Specials" (only "season " was recognised, so files under "S01"
+                    // were grouped as a show called "s01").
+                    if (dirsplit.Length >= 2 && IsSeasonFolder(showFolderName))
                     {
                         showFolderName = dirsplit[dirsplit.Length - 2];
                     }
 
-                    var show = allShows.FirstOrDefault(u =>
-                        !string.IsNullOrEmpty(u.FolderName) &&
-                        u.FolderName.Trim().Equals(showFolderName, StringComparison.OrdinalIgnoreCase));
-                    if (show == null)
-                    {
-                        show = allShows.FirstOrDefault(u =>
-                            !string.IsNullOrEmpty(u.name) &&
-                            u.name.Equals(showFolderName, StringComparison.OrdinalIgnoreCase));
-                    }
+                    if (!showsByFolder.TryGetValue(showFolderName, out var show))
+                        showsByName.TryGetValue(showFolderName, out show);
 
                     var showName = show?.name ?? showFolderName;
 

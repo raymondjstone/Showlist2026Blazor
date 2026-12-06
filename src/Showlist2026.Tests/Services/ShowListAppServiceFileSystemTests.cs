@@ -402,6 +402,54 @@ public class ShowListAppServiceFileSystemTests : IDisposable
         Assert.All(duplicates, d => Assert.Equal("My Show", d.ShowName));
     }
 
+    [Theory]
+    [InlineData("S01")]
+    [InlineData("Series 1")]
+    [InlineData("Specials")]
+    public void FindDuplicateEpisodeFiles_RecognisesOtherSeasonFolderForms(string seasonFolder)
+    {
+        using var db = new TestDb();
+        var tvDir = Path.Combine(_tempRoot, "TvDir");
+        var showFolder = Path.Combine(tvDir, "My.Show", seasonFolder);
+        Directory.CreateDirectory(showFolder);
+        File.WriteAllBytes(Path.Combine(showFolder, "My.Show.S01E01.720p.mkv"), new byte[1000]);
+        File.WriteAllBytes(Path.Combine(showFolder, "My.Show.S01E01.1080p.mkv"), new byte[2000]);
+
+        using (var ctx = db.CreateContext())
+        {
+            ctx.TVDirectories.Add(new TVDirectories { Name = tvDir, DaysToScan = 1, Filter = "*.*" });
+            ctx.Shows.Add(TestData.NewShow("My Show", wanted: true, folderName: "My.Show"));
+            ctx.SaveChanges();
+        }
+
+        var duplicates = TestFactory.CreateAppService(db).FindDuplicateEpisodeFiles();
+
+        Assert.Equal(2, duplicates.Count);
+        Assert.All(duplicates, d => Assert.Equal("My Show", d.ShowName));
+    }
+
+    [Fact]
+    public void FindDuplicateEpisodeFiles_BlankFilter_ScansEverything()
+    {
+        using var db = new TestDb();
+        var tvDir = Path.Combine(_tempRoot, "TvDir");
+        var showFolder = Path.Combine(tvDir, "My.Show", "Season 1");
+        Directory.CreateDirectory(showFolder);
+        File.WriteAllBytes(Path.Combine(showFolder, "My.Show.S01E01.720p.mkv"), new byte[1000]);
+        File.WriteAllBytes(Path.Combine(showFolder, "My.Show.S01E01.1080p.mkv"), new byte[2000]);
+
+        using (var ctx = db.CreateContext())
+        {
+            ctx.TVDirectories.Add(new TVDirectories { Name = tvDir, DaysToScan = 1, Filter = "" });
+            ctx.Shows.Add(TestData.NewShow("My Show", wanted: true, folderName: "My.Show"));
+            ctx.SaveChanges();
+        }
+
+        var duplicates = TestFactory.CreateAppService(db).FindDuplicateEpisodeFiles();
+
+        Assert.Equal(2, duplicates.Count);
+    }
+
     [Fact]
     public async Task Dirlist_FiltersByAgeAndSize_AndOrdersNewestFirst()
     {

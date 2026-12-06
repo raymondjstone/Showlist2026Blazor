@@ -198,7 +198,8 @@
 @code {
     private static readonly string[] dayHeaders = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
     private DateTimeOffset currentDate = DateTimeOffset.Now;
-    private DateTime today = DateTime.Now.Date;
+    // Computed on each render: a field set at page load kept highlighting yesterday in a tab left open overnight.
+    private DateTime today => DateTime.Now.Date;
     private DateTimeOffset weekStart;
     private List<EpFilter> episodes = new();
     private Dictionary<DateTime, List<EpFilter>> episodesByDate = new();

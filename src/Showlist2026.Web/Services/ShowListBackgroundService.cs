@@ -1783,13 +1783,15 @@ namespace Showlist2026.Services
 
                 foreach (var tvDir in aliasableDirs)
                 {
-                    if (string.IsNullOrEmpty(tvDir.Name) || !Directory.Exists(tvDir.Name))
+                    // Trim like every other directory scan: a stray space in the setting made
+                    // Directory.Exists fail and silently disabled alias resolution for it.
+                    if (string.IsNullOrWhiteSpace(tvDir.Name) || !Directory.Exists(tvDir.Name.Trim()))
                     {
                         _logger.LogWarning("ResolveAliasFolders: Directory does not exist: {Dir}", tvDir.Name);
                         continue;
                     }
 
-                    var rootPath = tvDir.Name.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    var rootPath = tvDir.Name.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
                     foreach (var alias in aliases)
                     {
