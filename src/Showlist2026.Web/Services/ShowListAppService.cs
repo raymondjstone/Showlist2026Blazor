@@ -2667,9 +2667,10 @@ namespace Showlist2026.Services
                 }
                 catch (Exception ex)
                 {
+                    var safeMessage = RedactSiteSecrets(ex.Message, site);
                     crawledInfo.Success = false;
-                    crawledInfo.ErrorMessage = ex.Message;
-                    summary.Errors.Add($"{site.Name}: {ex.Message}");
+                    crawledInfo.ErrorMessage = safeMessage;
+                    summary.Errors.Add($"{site.Name}: {safeMessage}");
                 }
 
                 summary.CrawledUrls.Add(crawledInfo);
@@ -2760,9 +2761,10 @@ namespace Showlist2026.Services
             }
             catch (Exception ex)
             {
+                var safeMessage = RedactSiteSecrets(ex.Message, site);
                 crawledInfo.Success = false;
-                crawledInfo.ErrorMessage = ex.Message;
-                summary.DebugInfo.Add($"[{site.Name}] API Error: {ex.Message}");
+                crawledInfo.ErrorMessage = safeMessage;
+                summary.DebugInfo.Add($"[{site.Name}] API Error: {safeMessage}");
             }
 
             return results;
@@ -2775,6 +2777,27 @@ namespace Showlist2026.Services
         /// ArgumentException when given an empty oldValue (Regex.Match(...).Value when there's
         /// no match) rather than being a no-op.
         /// </summary>
+        /// <summary>
+        /// Strips a site's API/RSS keys from an error message before it is shown in the UI.
+        /// Flurl's exception messages include the full request URL ("Call timed out: GET
+        /// https://.../api?...&amp;apikey=KEY"), so a timeout or DNS failure put the key on screen.
+        /// </summary>
+        internal static string RedactSiteSecrets(string? message, TVSite site)
+        {
+            if (string.IsNullOrEmpty(message)) return message ?? "";
+            foreach (var secret in new[] { site.ApiKey, site.RssApiKey })
+            {
+                if (!string.IsNullOrEmpty(secret))
+                {
+                    message = message.Replace(secret, "[HIDDEN]", StringComparison.Ordinal);
+                    var escaped = Uri.EscapeDataString(secret);
+                    if (escaped != secret)
+                        message = message.Replace(escaped, "[HIDDEN]", StringComparison.Ordinal);
+                }
+            }
+            return message;
+        }
+
         private static string RedactUrlParam(string url, string keyPattern, string replacement)
         {
             var match = Regex.Match(url, keyPattern);
@@ -3259,9 +3282,10 @@ namespace Showlist2026.Services
                 }
                 catch (Exception ex)
                 {
+                    var safeMessage = RedactSiteSecrets(ex.Message, site);
                     crawledInfo.Success = false;
-                    crawledInfo.ErrorMessage = ex.Message;
-                    summary.Errors.Add($"{site.Name}: {ex.Message}");
+                    crawledInfo.ErrorMessage = safeMessage;
+                    summary.Errors.Add($"{site.Name}: {safeMessage}");
                     summary.CrawledUrls.Add(crawledInfo);
                 }
             }
@@ -3355,9 +3379,10 @@ namespace Showlist2026.Services
             }
             catch (Exception ex)
             {
+                var safeMessage = RedactSiteSecrets(ex.Message, site);
                 crawledInfo.Success = false;
-                crawledInfo.ErrorMessage = ex.Message;
-                summary.DebugInfo.Add($"[{site.Name}] RSS Error: {ex.Message}");
+                crawledInfo.ErrorMessage = safeMessage;
+                summary.DebugInfo.Add($"[{site.Name}] RSS Error: {safeMessage}");
             }
 
             return results;

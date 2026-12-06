@@ -2,6 +2,7 @@ using Flurl.Http.Testing;
 using Showlist2026.Entities;
 using Showlist2026.Tests.TestInfrastructure;
 using Xunit;
+using NzbSiteCrawlSummaryAlias = Showlist2026.Models.NzbSiteCrawlSummary;
 
 namespace Showlist2026.Tests.Services;
 
@@ -673,5 +674,79 @@ public class ShowListAppServiceCrawlTests
 
         Assert.Equal(0, summary.SitesCrawled);
         Assert.Contains(summary.DebugInfo, d => d.Contains("network stack exploded"));
+    }
+
+    private static string AllCrawlText(NzbSiteCrawlSummaryAlias summary) =>
+        string.Join(" | ", summary.Errors.Concat(summary.DebugInfo)
+            .Concat(summary.CrawledUrls.Select(c => $"{c.Url} {c.ErrorMessage}")));
+
+    [Theory]
+    [InlineData(true)]  // network failure
+    [InlineData(false)] // timeout
+    public async Task CrawlNzbSitesForShow_NeverShowsTheApiKey_WhenTheCallFails(bool networkFailure)
+    {
+        // Regression: Flurl's exception messages include the request URL, apikey and all, and
+        // they were shown verbatim in the crawl errors / debug info on the Show page.
+        using var httpTest = new HttpTest();
+        if (networkFailure) httpTest.SimulateException(new HttpRequestException("No such host is known."));
+        else httpTest.SimulateTimeout();
+
+        using var db = new TestDb();
+        int showId;
+        using (var ctx = db.CreateContext())
+        {
+            var show = MakeShowWithUnwatchedEpisode();
+            ctx.Shows.Add(show);
+            ctx.TVSites.Add(new TVSite
+            {
+                Name = "MyApiSite", URLTemplate = "http://example.com/search?q={URLSearchTerm}",
+                ApiKey = "supersecretkey123", ApiBaseUrl = "http://api.example.com", Active = true, Order = 1
+            });
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        var summary = await TestFactory.CreateAppService(db).CrawlNzbSitesForShow(showId);
+
+        var text = AllCrawlText(summary);
+        Assert.Contains("MyApiSite", text);             // the failure is still reported...
+        Assert.DoesNotContain("supersecretkey123", text); // ...without the key
+    }
+
+    [Fact]
+    public async Task CrawlNzbRssFeedsForShow_NeverShowsTheRssKey_WhenTheCallFails()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.SimulateTimeout();
+
+        using var db = new TestDb();
+        int showId;
+        using (var ctx = db.CreateContext())
+        {
+            var show = MakeShowWithUnwatchedEpisode();
+            ctx.Shows.Add(show);
+            ctx.TVSites.Add(new TVSite
+            {
+                Name = "MyRssSite", URLTemplate = "http://example.com/search?q={URLSearchTerm}",
+                RssApiKey = "rsssecret456", RssBaseUrl = "http://rss.example.com", Active = true, Order = 1
+            });
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        var summary = await TestFactory.CreateAppService(db).CrawlNzbRssFeedsForShow(showId);
+
+        Assert.DoesNotContain("rsssecret456", AllCrawlText(summary));
+    }
+
+    [Fact]
+    public void RedactSiteSecrets_HidesRawAndUrlEncodedKeys()
+    {
+        var site = new TVSite { ApiKey = "a+b/c", RssApiKey = "rss" };
+
+        var result = Showlist2026.Services.ShowListAppService.RedactSiteSecrets(
+            "GET http://x/api?apikey=a%2Bb%2Fc&r=rss failed (a+b/c)", site);
+
+        Assert.Equal("GET http://x/api?apikey=[HIDDEN]&r=[HIDDEN] failed ([HIDDEN])", result);
     }
 }
