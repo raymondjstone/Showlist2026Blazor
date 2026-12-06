@@ -1,6 +1,7 @@
 @page "/admin/nzbsites"
 @rendermode InteractiveServer
 @inject IShowListAppService AppService
+@inject IJSRuntime JS
 
 <PageTitle>NZB Sites</PageTitle>
 
@@ -324,6 +325,8 @@ else
 
     private async Task DeleteSite(int id)
     {
+        if (!await JS.InvokeAsync<bool>("confirm", "Delete this site? Its API and RSS keys are lost."))
+            return;
         await AppService.TVSiteDelete(id);
         statusMessage = "Deleted site";
         await LoadData();

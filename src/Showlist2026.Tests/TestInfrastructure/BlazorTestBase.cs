@@ -26,6 +26,8 @@ public abstract class BlazorTestBase : BunitContext
         Services.AddSingleton<IJobStatusService, JobStatusService>();
         Services.AddSingleton<INotificationService>(Notifications);
         Services.AddSingleton<Hangfire.IBackgroundJobClient>(JobClient);
+        // Destructive buttons ask window.confirm first; tests answer "OK" unless they override.
+        JSInterop.Setup<bool>("confirm", _ => true).SetResult(true);
     }
 
     protected override void Dispose(bool disposing)

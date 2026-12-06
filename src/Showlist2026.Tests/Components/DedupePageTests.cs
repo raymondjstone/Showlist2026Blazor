@@ -68,6 +68,41 @@ public class DedupePageTests : BlazorTestBase
     }
 
     [Fact]
+    public async Task CancellingTheConfirmPrompt_KeepsTheFile()
+    {
+        var basePath = Path.Combine(Path.GetTempPath(), "Showlist2026Tests_Dedupe_" + Guid.NewGuid());
+        var season1 = Path.Combine(basePath, "Breaking Bad", "Season 1");
+        Directory.CreateDirectory(season1);
+        var a = Path.Combine(season1, "Breaking.Bad.S01E01.mkv");
+        var b = Path.Combine(season1, "Breaking.Bad.S01E01.720p.mkv");
+        File.WriteAllText(a, "copy one bytes");
+        File.WriteAllText(b, "copy two bytes, longer");
+
+        try
+        {
+            using (var ctx = Db.CreateContext())
+            {
+                ctx.TVDirectories.Add(new Showlist2026.Entities.TVDirectories { Name = basePath, DaysToScan = 7 });
+                ctx.Shows.Add(TestData.NewShow("Breaking Bad", folderName: "Breaking Bad", wanted: true));
+                ctx.SaveChanges();
+            }
+            JSInterop.Setup<bool>("confirm", _ => true).SetResult(false); // user clicks Cancel
+
+            var cut = Render<Dedupe>();
+            await cut.Find("button.btn-primary").ClickAsync(new());
+            cut.Find("button.btn-outline-danger").Click();
+
+            Assert.True(File.Exists(a));
+            Assert.True(File.Exists(b));
+            Assert.Contains("Breaking.Bad.S01E01", cut.Markup);
+        }
+        finally
+        {
+            Directory.Delete(basePath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task DeletingAFileThatNoLongerExistsOnDisk_ReportsFailure()
     {
         var basePath = Path.Combine(Path.GetTempPath(), "Showlist2026Tests_Dedupe_" + Guid.NewGuid());

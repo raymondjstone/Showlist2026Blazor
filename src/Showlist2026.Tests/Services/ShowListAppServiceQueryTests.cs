@@ -337,6 +337,26 @@ public class ShowListAppServiceQueryTests
         Assert.Empty(service.MissedEpisodes());
     }
 
+    [Theory]
+    [InlineData(true, 2L, 1L)]   // regular episode left: it is next, not the old special
+    [InlineData(false, 0L, 3L)]  // only the special left: it is next
+    public void NextUnwatchedPerShow_PrefersRegularEpisodesOverSpecials(bool withRegular, long expSeason, long expNumber)
+    {
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Show", wanted: true);
+            TestData.NewEpisode(show, 0, 3, DateTimeOffset.UtcNow.AddDays(-400)); // special
+            TestData.NewEpisode(show, 2, 1, DateTimeOffset.UtcNow.AddDays(-3), watched: !withRegular);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        var result = Assert.Single(TestFactory.CreateAppService(db).NextUnwatchedPerShow());
+        Assert.Equal(expSeason, result.ep.season);
+        Assert.Equal(expNumber, result.ep.number);
+    }
+
     [Fact]
     public void NextUnwatchedPerShow_ReturnsEarliestUnwatchedAndCorrectCounts()
     {

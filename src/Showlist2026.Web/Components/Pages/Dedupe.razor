@@ -1,6 +1,7 @@
 @page "/dedupe"
 @rendermode InteractiveServer
 @inject IShowListAppService AppService
+@inject IJSRuntime JS
 
 <PageTitle>Dedupe Episodes</PageTitle>
 
@@ -128,8 +129,11 @@
         }
     }
 
-    private void DeleteFile(DuplicateFileEntry file)
+    private async Task DeleteFile(DuplicateFileEntry file)
     {
+        // Deleting a file can't be undone: ask first (the button sat next to the other copy).
+        if (!await JS.InvokeAsync<bool>("confirm", $"Permanently delete {file.FileName}?"))
+            return;
         try
         {
             var fullPath = Path.Combine(file.Directory, file.FileName);

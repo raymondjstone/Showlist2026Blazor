@@ -1,6 +1,7 @@
 @page "/friends"
 @rendermode InteractiveServer
 @inject IShowListAppService AppService
+@inject IJSRuntime JS
 
 <PageTitle>Friends</PageTitle>
 
@@ -254,6 +255,10 @@ else
 
     private async Task DeleteFriend(int id)
     {
+        // Also removes the friend's followed shows and copy history: confirm first.
+        var name = friends.FirstOrDefault(f => f.Id == id)?.Name ?? "this friend";
+        if (!await JS.InvokeAsync<bool>("confirm", $"Delete {name}, their followed shows and copy history?"))
+            return;
         try
         {
             await AppService.DeleteFriend(id);

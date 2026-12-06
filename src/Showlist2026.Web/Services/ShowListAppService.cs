@@ -715,7 +715,10 @@ namespace Showlist2026.Services
                 .Where(e => e.show != null)
                 .GroupBy(e => e.show.Id)
                 .Select(g => new {
-                    NextEp = g.OrderBy(e => e.season).ThenBy(e => e.number).First(),
+                    // Specials are season 0, so an old unwatched special used to sit in front of
+                    // the regular episodes as "next". Regular seasons first; a show with only
+                    // specials left still shows its first special.
+                    NextEp = g.OrderBy(e => (e.season ?? 0) == 0).ThenBy(e => e.season).ThenBy(e => e.number).First(),
                     BehindCount = g.Count()
                 })
                 .OrderByDescending(x => x.BehindCount)

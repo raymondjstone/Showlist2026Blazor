@@ -1,6 +1,7 @@
 @page "/admin/tvdirectories"
 @rendermode InteractiveServer
 @inject IShowListAppService AppService
+@inject IJSRuntime JS
 
 <PageTitle>TV Directories</PageTitle>
 
@@ -189,6 +190,8 @@ else
 
     private async Task DeleteDir(int id)
     {
+        if (!await JS.InvokeAsync<bool>("confirm", "Delete this TV directory? Its scan settings are lost."))
+            return;
         await AppService.TVDirectoryDelete(id);
         statusMessage = "Deleted directory";
         await LoadData();
