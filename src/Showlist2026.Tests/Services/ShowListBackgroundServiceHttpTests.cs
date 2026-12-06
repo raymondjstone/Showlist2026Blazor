@@ -60,7 +60,7 @@ public class ShowListBackgroundServiceHttpTests
     public async Task RefreshShowEpisodes_RemovesEpisodesNoLongerReturnedByTvMaze()
     {
         using var httpTest = new HttpTest();
-        httpTest.RespondWithJson(Array.Empty<object>());
+        httpTest.RespondWithJson(new[] { new { id = 1000, name = "Other", season = 1, number = 2 } });
 
         using var db = new TestDb();
         var show = TestData.NewShow("My Show", showid: 555);
@@ -73,7 +73,7 @@ public class ShowListBackgroundServiceHttpTests
         var result = await service.RefreshShowEpisodes(show);
 
         Assert.True(result);
-        Assert.Empty(show.Episodes!);
+        Assert.Equal(1000, Assert.Single(show.Episodes!).episodeid);
     }
 
     [Fact]

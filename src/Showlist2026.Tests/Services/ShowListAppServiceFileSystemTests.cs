@@ -121,6 +121,27 @@ public class ShowListAppServiceFileSystemTests : IDisposable
     }
 
     [Fact]
+    public void FindExistingFolders_IncludesTvDirectoriesSetToScanEverything()
+    {
+        using var db = new TestDb();
+        var nameList = Path.Combine(_tempRoot, "NameList");
+        var tvDir = Path.Combine(_tempRoot, "TvAll");
+        Directory.CreateDirectory(nameList);
+        Directory.CreateDirectory(Path.Combine(tvDir, "My Show"));
+        using (var ctx = db.CreateContext())
+        {
+            // DaysToScan -1 = scan every file (as the scan jobs treat it); padded name as typed.
+            ctx.TVDirectories.Add(new TVDirectories { Name = "  " + tvDir + "  ", DaysToScan = -1 });
+            ctx.SaveChanges();
+        }
+
+        var service = TestFactory.CreateAppService(db, TestFactory.Options(tvNameListPath: nameList));
+        var results = service.FindExistingFolders(new Show { name = "My Show" }, new List<ShowFolderAlias>());
+
+        Assert.Equal(Path.Combine(tvDir, "My Show"), Assert.Single(results).FullPath);
+    }
+
+    [Fact]
     public void FindExistingFolders_MatchesViaAlias()
     {
         using var db = new TestDb();

@@ -3601,11 +3601,13 @@ namespace Showlist2026.Services
             if (Directory.Exists(root))
                 rootPaths.Add(root);
 
-            // Also scan TV directories that have DaysToScan > 0
-            foreach (var tvDir in _db.TVDirectories.Where(d => d.DaysToScan > 0))
+            // Also scan active TV directories. DaysToScan != 0 as the scan jobs use it: -1 means
+            // "all files", and "> 0" left those directories out. Trimmed like the other scans.
+            foreach (var tvDir in _db.TVDirectories.Where(d => d.DaysToScan != 0).ToList())
             {
-                if (!string.IsNullOrEmpty(tvDir.Name) && Directory.Exists(tvDir.Name))
-                    rootPaths.Add(tvDir.Name);
+                var name = tvDir.Name?.Trim();
+                if (!string.IsNullOrEmpty(name) && Directory.Exists(name))
+                    rootPaths.Add(name);
             }
 
             var results = new List<ExistingFolderMatch>();
@@ -3645,7 +3647,7 @@ namespace Showlist2026.Services
                     // Scan files for earliest/latest episode
                     try
                     {
-                        var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
+                        var files = Directory.GetFiles(dir, "*", RecursiveScanOptions);
                         long? minSeason = null, minEp = null, maxSeason = null, maxEp = null;
                         foreach (var file in files)
                         {

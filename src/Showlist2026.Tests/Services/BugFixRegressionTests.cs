@@ -126,7 +126,9 @@ public class BugFixRegressionTests : IDisposable
     public async Task RefreshShowEpisodes_DeletesCulledEpisodeRow_AndUnlinksItsTouchFile()
     {
         using var httpTest = new HttpTest();
-        httpTest.RespondWithJson(Array.Empty<object>());
+        // TVMaze now lists a different episode (S01E02); S01E01 is gone. (An empty list is
+        // treated as a glitch and culls nothing - see RefreshShowEpisodes_EmptyResponse_*.)
+        httpTest.RespondWithJson(new[] { new { id = 2, name = "Two", season = 1, number = 2 } });
 
         using var db = new TestDb();
         using (var ctx = db.CreateContext())
@@ -146,9 +148,65 @@ public class BugFixRegressionTests : IDisposable
         }
 
         using var verify = db.CreateContext();
-        Assert.Empty(verify.Episodes);
+        Assert.DoesNotContain(verify.Episodes, e => e.episodeid == 1);
         var tf = verify.TouchFiles.Include(t => t.Episode).Single();
         Assert.Null(tf.Episode);
+    }
+
+    [Fact]
+    public async Task RefreshShowEpisodes_EmptyResponse_KeepsExistingEpisodes_AndReportsFailure()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWithJson(Array.Empty<object>());
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("S", showid: 557);
+            TestData.NewEpisode(show, 1, 1, episodeid: 1, watched: true);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            var show = ctx.Shows.Include(s => s.Episodes).Single(s => s.showid == 557);
+            Assert.False(await TestFactory.CreateBackgroundService(ctx).RefreshShowEpisodes(show));
+            ctx.SaveChanges();
+        }
+
+        using var verify = db.CreateContext();
+        Assert.True(Assert.Single(verify.Episodes).Watched);
+    }
+
+    [Fact]
+    public async Task RefreshShowEpisodes_ReplacementIdAtSameSE_InheritsWatchedStateAndTouchFile()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWithJson(new[] { new { id = 50, name = "Re-entered", season = 1, number = 1 } });
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("S", showid: 558);
+            var ep = TestData.NewEpisode(show, 1, 1, episodeid: 1, watched: true);
+            ctx.Shows.Add(show);
+            ctx.TouchFiles.Add(new TouchFile { Name = "s.s01e01.mkv", FileDate = DateTime.UtcNow, Episode = ep });
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            var show = ctx.Shows.Include(s => s.Episodes).Single(s => s.showid == 558);
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).RefreshShowEpisodes(show));
+            ctx.SaveChanges();
+        }
+
+        using var verify = db.CreateContext();
+        var replacement = Assert.Single(verify.Episodes);
+        Assert.Equal(50, replacement.episodeid);
+        Assert.True(replacement.Watched);
+        Assert.Equal(replacement.Id, verify.TouchFiles.Include(t => t.Episode).Single().Episode!.Id);
     }
 
     [Fact]

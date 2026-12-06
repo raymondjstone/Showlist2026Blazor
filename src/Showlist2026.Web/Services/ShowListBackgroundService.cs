@@ -190,7 +190,7 @@ namespace Showlist2026.Services
             }
             catch (Exception e)
             {
-                if (e.Message.Contains("code 429"))
+                if (e is FlurlHttpException { StatusCode: 429 })
                 {
                     await Task.Delay(10000); //Rate limiting - wait, try again and add a pause
 
@@ -218,32 +218,54 @@ namespace Showlist2026.Services
                 show.Episodes = new List<Episode>();
             }
 
-            List<Episode> showstodelete = new List<Episode>();
-            foreach (Episode xe in show.Episodes)
+            // An empty list for a show that has episodes is almost always a TVMaze hiccup, not
+            // every episode being withdrawn - culling on it deleted the whole show's episodes and
+            // their watched state. Keep what we have and retry on the next run.
+            if (eps.Count == 0 && show.Episodes.Count > 0)
             {
-                if (!eps.Any(x => x.Id == xe.episodeid))
-                {
-                    showstodelete.Add(xe);
-                }
+                _logger.LogWarning("TVMaze returned no episodes for show {ShowId} ({ShowName}), which has {Count}; keeping them",
+                    show.showid, show.name, show.Episodes.Count);
+                return false;
             }
+
+            var tvMazeIds = eps.Select(x => x.Id).ToHashSet();
+            List<Episode> showstodelete = show.Episodes.Where(xe => !tvMazeIds.Contains(xe.episodeid)).ToList();
+
+            // TVMaze sometimes replaces an episode with a new id at the same S/E (re-entered or
+            // merged). Remember the user's state and file links by S/E so the replacement inherits
+            // them instead of the episode silently reverting to unwatched.
+            var carriedState = new Dictionary<(long? season, long? number), (bool watched, bool givenUp)>();
+            var carriedTouchFiles = new Dictionary<(long? season, long? number), List<TouchFile>>();
+            foreach (var xe in showstodelete)
+                if (xe.Watched || xe.GivenUp)
+                    carriedState.TryAdd((xe.season, xe.number), (xe.Watched, xe.GivenUp));
 
             if (showstodelete.Count > 0)
             {
                 // Episode.show is an optional FK, so merely removing from show.Episodes would just
                 // null showId and leave an orphaned row behind. Delete the rows outright, first
                 // detaching any TouchFiles that point at them (the FK has no cascade).
-                var deleteIds = showstodelete.Where(x => x.Id != 0).Select(x => x.Id).ToList();
-                if (deleteIds.Count > 0)
+                var deleteById = showstodelete.Where(x => x.Id != 0).ToDictionary(x => x.Id);
+                if (deleteById.Count > 0)
                 {
+                    var deleteIds = deleteById.Keys.ToList();
                     var touchFiles = _db.TouchFiles
                         .Where(t => t.Episode != null && deleteIds.Contains(t.Episode.Id))
+                        .Select(t => new { TouchFile = t, EpisodeId = t.Episode!.Id })
                         .ToList();
-                    foreach (var t in touchFiles)
+                    foreach (var x in touchFiles)
                     {
+                        var t = x.TouchFile;
                         // Null the FK itself: the navigation may not be loaded, in which
                         // case assigning null to it would not register as a change.
                         t.Episode = null;
                         _db.Entry(t).Property("EpisodeId").CurrentValue = null;
+
+                        var old = deleteById[x.EpisodeId];
+                        var key = (old.season, old.number);
+                        if (!carriedTouchFiles.TryGetValue(key, out var list))
+                            carriedTouchFiles[key] = list = new List<TouchFile>();
+                        list.Add(t);
                     }
                 }
 
@@ -255,13 +277,27 @@ namespace Showlist2026.Services
                 }
             }
 
+            // Dictionary lookup: FirstOrDefault per TVMaze episode was O(n^2) - tens of millions of
+            // comparisons for long-running soaps with thousands of episodes.
+            var byTvMazeId = new Dictionary<long, Episode>();
+            foreach (var x in show.Episodes) byTvMazeId.TryAdd(x.episodeid, x);
+
             foreach (EpisodeData e in eps)
             {
-                Episode dbe = show.Episodes.FirstOrDefault(a => a.episodeid == e.Id);
-                if (dbe == null)
+                if (!byTvMazeId.TryGetValue(e.Id, out var dbe))
                 {
                     dbe = new Episode();
                     show.Episodes.Add(dbe);
+                    byTvMazeId[e.Id] = dbe;
+
+                    var key = (e.Season, (long?)(e.Number ?? 0));
+                    if (carriedState.Remove(key, out var state))
+                    {
+                        dbe.Watched = state.watched;
+                        dbe.GivenUp = state.givenUp;
+                    }
+                    if (carriedTouchFiles.Remove(key, out var files))
+                        foreach (var t in files) t.Episode = dbe;
                 }
 
                 string med="";
@@ -459,29 +495,12 @@ namespace Showlist2026.Services
 
                         if (su.Network.Country.Timezone == null)
                         {
-                            Timezone t1 =
-                                timezonelist.FirstOrDefault(a => a.countrycode == su.Network.Country.Code);
-
-                            if (t1 == null)
-                            {
-                                t1 =
-                                    timezonelist.FirstOrDefault(a => a.timezone == "Unknown");
-                            }
-
-                            su.Network.Country.Timezone = t1.timezone;
+                            // getTimezone never returns null (this NRE'd with no "Unknown" row).
+                            su.Network.Country.Timezone = getTimezone(timezonelist, su.Network.Country.Code).timezone;
                         }
                         if (su.WebChannel.Country.Timezone == null)
                         {
-                            Timezone t1 =
-                                timezonelist.FirstOrDefault(a => a.countrycode == su.WebChannel.Country.Code);
-
-                            if (t1 == null)
-                            {
-                                t1 =
-                                    timezonelist.FirstOrDefault(a => a.timezone == "Unknown");
-                            }
-
-                            su.WebChannel.Country.Timezone = t1.timezone;
+                            su.WebChannel.Country.Timezone = getTimezone(timezonelist, su.WebChannel.Country.Code).timezone;
                         }
 
 
@@ -704,11 +723,13 @@ namespace Showlist2026.Services
                     }
                 }
 
+                // Save per page: a full refresh is 200+ pages over hours, and saving only at
+                // the end lost all of it to any failure or restart part-way through.
+                await _db.SaveChangesAsync();
                 pagenofrom++;
 
             }
 
-            await _db.SaveChangesAsync();
             return true;
 
         }
@@ -744,8 +765,15 @@ namespace Showlist2026.Services
                 List<Country> countrylist = _db.Countrys.ToList();
 
 
+                // Save every SaveEvery shows: a batch can be thousands of shows and take hours
+                // under TVMaze's rate limit; saving only at the end lost the lot to any failure.
+                const int SaveEvery = 25;
+                int processed = 0;
                 foreach (Show s in slist.Where(a => a.needsupdate).OrderByDescending(s => s.updated).Take(10000))
                 {
+                    if (++processed % SaveEvery == 0)
+                        await _db.SaveChangesAsync();
+
                     TVMazeShowData su = new TVMazeShowData();
                     try
                     {
@@ -972,7 +1000,10 @@ namespace Showlist2026.Services
             }
             catch (Exception e)
             {
-                _logger.LogError("Refresh shows job failed " + e.Message);
+                // Log the exception itself (stack trace included) and report the failure, like
+                // the other jobs - this used to return true, so failures looked like successes.
+                _logger.LogError(e, "Refresh shows job failed");
+                return false;
             }
 
             return true;
