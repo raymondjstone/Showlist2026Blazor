@@ -1143,8 +1143,14 @@ namespace Showlist2026.Services
             var s = _db.Shows.Find((int)id);
             if (s == null) return false;
 
+            // Marking watched covers aired episodes only (as CatchUpShow does). Marking the whole
+            // season included episodes not yet aired (or still TBA), so they later arrived
+            // already "watched": no download notification, and missing from Next Unwatched /
+            // Missed. Unmarking still clears the whole season.
+            var now = DateTimeOffset.UtcNow;
             var episodes = _db.Episodes
                 .Where(e => e.show.Id == s.Id && e.season == season)
+                .Where(e => !statewanted || (e.AirDateOffset2 != null && e.AirDateOffset2 < now))
                 .ToList();
 
             foreach (var ep in episodes)

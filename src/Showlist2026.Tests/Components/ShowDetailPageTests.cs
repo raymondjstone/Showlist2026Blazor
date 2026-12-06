@@ -522,8 +522,11 @@ public class ShowDetailPageTests : BlazorTestBase
         var cut = Render<ShowDetail>(p => p.Add(c => c.ShowId, showId));
         cut.Find("#seasonTabContent i.fa-tasks").Click();
 
+        // Aired episodes are marked; S01E03 airs in 7 days and stays unwatched.
         using var verify = Db.CreateContext();
-        Assert.All(verify.Episodes.Where(e => e.show!.Id == showId), e => Assert.True(e.Watched));
+        var eps = verify.Episodes.Where(e => e.show!.Id == showId).ToList();
+        Assert.All(eps.Where(e => e.number < 3), e => Assert.True(e.Watched));
+        Assert.False(eps.Single(e => e.number == 3).Watched);
     }
 
     [Fact]

@@ -131,6 +131,32 @@ public class BugFixRegressionRound2Tests
     }
 
     [Fact]
+    public async Task RefreshShows_FetchesFollowedShowsFirst()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWith("server error", 500);
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            // The unfollowed show was updated more recently, so it used to go first.
+            var other = TestData.NewShow("Other", showid: 9001, wanted: null);
+            other.needsupdate = true; other.updated = "2000000000";
+            var followed = TestData.NewShow("Followed", showid: 9002, wanted: true);
+            followed.needsupdate = true; followed.updated = "1000000000";
+            ctx.Shows.AddRange(other, followed);
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            await TestFactory.CreateBackgroundService(ctx).RefreshShows();
+        }
+
+        Assert.EndsWith("/shows/9002", httpTest.CallLog.First().Request.Url.ToString());
+    }
+
+    [Fact]
     public async Task RefreshShows_TransientError_KeepsTheShowQueued()
     {
         using var httpTest = new HttpTest();

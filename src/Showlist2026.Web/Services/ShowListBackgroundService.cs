@@ -750,7 +750,10 @@ namespace Showlist2026.Services
                 // query is their cross product, for up to 10000 shows.
                 List<Show> slist = _db.Shows
                     .Where(s => s.needsupdate)
-                    .OrderByDescending(s => s.updated).ThenBy(s => s.Id)
+                    // Followed shows first: the queue covers the whole TVMaze mirror, so a
+                    // followed show's new episodes could wait behind thousands of others.
+                    .OrderByDescending(s => s.Wanted == true)
+                    .ThenByDescending(s => s.updated).ThenBy(s => s.Id)
                     .Take(10000)
                     .AsSplitQuery()
                     .Include(s => s.Types)
@@ -775,7 +778,8 @@ namespace Showlist2026.Services
                 // under TVMaze's rate limit; saving only at the end lost the lot to any failure.
                 const int SaveEvery = 25;
                 int processed = 0;
-                foreach (Show s in slist.Where(a => a.needsupdate).OrderByDescending(s => s.updated).Take(10000))
+                foreach (Show s in slist.Where(a => a.needsupdate)
+                             .OrderByDescending(s => s.Wanted == true).ThenByDescending(s => s.updated).ThenBy(s => s.Id))
                 {
                     if (++processed % SaveEvery == 0)
                         await _db.SaveChangesAsync();

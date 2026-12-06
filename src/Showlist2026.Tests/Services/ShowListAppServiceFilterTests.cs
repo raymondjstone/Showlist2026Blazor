@@ -102,9 +102,10 @@ public class ShowListAppServiceFilterTests
         await using (var ctx = db.CreateContext())
         {
             var show = TestData.NewShow("Show");
-            TestData.NewEpisode(show, 2, 1, givenUp: true);
-            TestData.NewEpisode(show, 2, 2);
-            TestData.NewEpisode(show, 1, 1); // different season, must be untouched
+            var aired = DateTimeOffset.UtcNow.AddDays(-7);
+            TestData.NewEpisode(show, 2, 1, aired, givenUp: true);
+            TestData.NewEpisode(show, 2, 2, aired);
+            TestData.NewEpisode(show, 1, 1, aired); // different season, must be untouched
             ctx.Shows.Add(show);
             await ctx.SaveChangesAsync();
             showId = show.Id;
@@ -119,6 +120,38 @@ public class ShowListAppServiceFilterTests
         Assert.All(eps.Where(e => e.season == 2), e => Assert.True(e.Watched));
         Assert.All(eps.Where(e => e.season == 2), e => Assert.False(e.GivenUp));
         Assert.False(eps.Single(e => e.season == 1).Watched);
+    }
+
+    [Fact]
+    public async Task SeasonWatchedFilter_LeavesUnairedAndUndatedEpisodesUnwatched_ButUnmarksThem()
+    {
+        using var db = new TestDb();
+        int showId;
+        await using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Show");
+            TestData.NewEpisode(show, 3, 1, DateTimeOffset.UtcNow.AddDays(-1));
+            TestData.NewEpisode(show, 3, 2, DateTimeOffset.UtcNow.AddDays(6)); // airs next week
+            TestData.NewEpisode(show, 3, 3);                                   // TBA, no date
+            ctx.Shows.Add(show);
+            await ctx.SaveChangesAsync();
+            showId = show.Id;
+        }
+
+        var service = TestFactory.CreateAppService(db);
+        Assert.True(await service.SeasonWatchedFilter(showId, 3, true));
+
+        await using (var verify = db.CreateContext())
+        {
+            var eps = verify.Episodes.Where(e => e.show!.Id == showId).ToDictionary(e => e.number!.Value);
+            Assert.True(eps[1].Watched);
+            Assert.False(eps[2].Watched);
+            Assert.False(eps[3].Watched);
+        }
+
+        Assert.True(await service.SeasonWatchedFilter(showId, 3, false));
+        await using var verify2 = db.CreateContext();
+        Assert.All(verify2.Episodes.Where(e => e.show!.Id == showId), e => Assert.False(e.Watched));
     }
 
     [Fact]
