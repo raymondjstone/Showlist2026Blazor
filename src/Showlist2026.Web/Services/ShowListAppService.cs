@@ -731,11 +731,15 @@ namespace Showlist2026.Services
                 .Select(s => s.Id)
                 .ToHashSet();
 
-            // Get all unwatched episodes for wanted shows that have already aired
+            // Get all unwatched episodes for wanted shows that have already aired. Given-up
+            // episodes are resolved (as on Missed / Catch up / the progress bar): counting them
+            // left a given-up episode stuck as the "next" one and inflated EpisodesBehind.
             var wantedShowIdsList = wantedShowIds.ToList();
+            var now = DateTimeOffset.UtcNow;
             var unwatchedEps = _db.Episodes
-                .Where(a => a.AirDateOffset2 < DateTimeOffset.UtcNow
+                .Where(a => a.AirDateOffset2 < now
                     && !a.Watched
+                    && !a.GivenUp
                     && wantedShowIdsList.Contains(a.show.Id))
                 .Include(s => s.show)
                 .Include(s => s.show.Languages)
@@ -779,19 +783,19 @@ namespace Showlist2026.Services
 
             // Get total aired episode counts per show and watched counts
             var airedCountsByShow = _db.Episodes
-                .Where(e => e.AirDateOffset2 < DateTimeOffset.UtcNow && wantedShowIdsList.Contains(e.show.Id))
+                .Where(e => e.AirDateOffset2 < now && wantedShowIdsList.Contains(e.show.Id))
                 .GroupBy(e => e.show.Id)
                 .Select(g => new { ShowId = g.Key, Count = g.Count() })
                 .ToDictionary(x => x.ShowId, x => x.Count);
 
             var watchedCountsByShow = _db.Episodes
-                .Where(e => (e.Watched || e.GivenUp) && wantedShowIdsList.Contains(e.show.Id))
+                .Where(e => (e.Watched || e.GivenUp) && e.AirDateOffset2 < now && wantedShowIdsList.Contains(e.show.Id))
                 .GroupBy(e => e.show.Id)
                 .Select(g => new { ShowId = g.Key, Count = g.Count() })
                 .ToDictionary(x => x.ShowId, x => x.Count);
 
             var givenUpCountsByShow = _db.Episodes
-                .Where(e => e.GivenUp && wantedShowIdsList.Contains(e.show.Id))
+                .Where(e => e.GivenUp && e.AirDateOffset2 < now && wantedShowIdsList.Contains(e.show.Id))
                 .GroupBy(e => e.show.Id)
                 .Select(g => new { ShowId = g.Key, Count = g.Count() })
                 .ToDictionary(x => x.ShowId, x => x.Count);

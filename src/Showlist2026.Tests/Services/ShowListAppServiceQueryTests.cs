@@ -298,7 +298,7 @@ public class ShowListAppServiceQueryTests
 
         var result = Assert.Single(results);
         Assert.Equal(2, result.ep.number);
-        Assert.Equal(2, result.EpisodesBehind); // ep 2 (unwatched) + ep 3 (given up, still "behind")
+        Assert.Equal(1, result.EpisodesBehind); // ep 2 only - ep 3 is given up, i.e. resolved
         Assert.Equal(3, result.TotalAiredEpisodes); // eps 1,2,3 have aired; ep 4 hasn't
         // TotalWatchedEpisodes is populated from a query counting (Watched || GivenUp) together
         // (existing production semantics) - so it's ep1 (watched) + ep3 (given up) = 2.
@@ -306,6 +306,51 @@ public class ShowListAppServiceQueryTests
         Assert.Equal(1, result.TotalGivenUpEpisodes);
         Assert.Equal(5, result.ShowPriority);
         Assert.Contains(result.ep.show!.Genres!, g => g.genretext!.genre == "Drama");
+    }
+
+    [Fact]
+    public void NextUnwatchedPerShow_SkipsGivenUpEpisodes_WhenPickingTheNextOne()
+    {
+        // Regression: a given-up episode stayed the "next" one for ever, since only Watched
+        // advanced the pointer; giving up S01E01 left the show stuck on S01E01.
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Show", wanted: true);
+            TestData.NewEpisode(show, 1, 1, DateTimeOffset.UtcNow.AddDays(-10), givenUp: true);
+            TestData.NewEpisode(show, 1, 2, DateTimeOffset.UtcNow.AddDays(-9));
+            var allGivenUp = TestData.NewShow("All Given Up", wanted: true);
+            TestData.NewEpisode(allGivenUp, 1, 1, DateTimeOffset.UtcNow.AddDays(-5), givenUp: true);
+            ctx.Shows.AddRange(show, allGivenUp);
+            ctx.SaveChanges();
+        }
+
+        var result = Assert.Single(TestFactory.CreateAppService(db).NextUnwatchedPerShow());
+
+        Assert.Equal("Show", result.ep.show!.name);
+        Assert.Equal(2, result.ep.number);
+        Assert.Equal(1, result.EpisodesBehind);
+    }
+
+    [Fact]
+    public void NextUnwatchedPerShow_WatchedCount_IgnoresEpisodesNotYetAired()
+    {
+        // Watched/given-up were counted over all episodes but "aired" only over past ones, so an
+        // episode marked watched before its stored air date pushed the progress bar past 100%.
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Show", wanted: true);
+            TestData.NewEpisode(show, 1, 1, DateTimeOffset.UtcNow.AddDays(-2));
+            TestData.NewEpisode(show, 1, 2, DateTimeOffset.UtcNow.AddHours(3), watched: true);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        var result = Assert.Single(TestFactory.CreateAppService(db).NextUnwatchedPerShow());
+
+        Assert.Equal(1, result.TotalAiredEpisodes);
+        Assert.Equal(0, result.TotalWatchedEpisodes);
     }
 
     [Fact]
