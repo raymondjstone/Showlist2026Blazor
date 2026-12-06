@@ -132,8 +132,9 @@ public class ShowListBackgroundServiceHttpTests
     }
 
     [Fact]
-    public async Task RefreshShowDates_SwallowsAndLogs_WhenTvMazeResponseIsUnparseable()
+    public async Task RefreshShowDates_ReportsFailure_WhenTvMazeResponseIsUnparseable()
     {
+        // Used to log, carry on and return true, so the Admin page reported success.
         using var httpTest = new HttpTest();
         httpTest.RespondWith("not valid json", 200);
 
@@ -141,8 +142,41 @@ public class ShowListBackgroundServiceHttpTests
         using var ctx = db.CreateContext();
         var service = TestFactory.CreateBackgroundService(ctx);
 
-        Assert.True(await service.RefreshShowDates());
+        Assert.False(await service.RefreshShowDates());
         Assert.Empty(ctx.Shows);
+    }
+
+    [Fact]
+    public async Task RefreshShowDates_LeavesUnchangedShowsAlone_AndMovesChangedPage()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWithJson(new Dictionary<string, long>
+        {
+            ["10"] = 1000,  // unchanged (same timestamp, page 0)
+            ["251"] = 2000, // timestamp unchanged, but stored on the wrong page -> fixed + flagged
+        });
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var same = TestData.NewShow("Same", showid: 10);
+            same.updated = "1000"; same.page = 0; same.needsupdate = false;
+            var moved = TestData.NewShow("Moved", showid: 251);
+            moved.updated = "2000"; moved.page = 0; moved.needsupdate = false;
+            ctx.Shows.AddRange(same, moved);
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = db.CreateContext())
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).RefreshShowDates());
+
+        using var verify = db.CreateContext();
+        var s1 = verify.Shows.Single(s => s.showid == 10);
+        Assert.False(s1.needsupdate);
+        Assert.Equal("Same", s1.name); // untouched, not overwritten
+        var s2 = verify.Shows.Single(s => s.showid == 251);
+        Assert.True(s2.needsupdate);
+        Assert.Equal(1, s2.page);
     }
 
     [Fact]

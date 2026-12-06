@@ -1031,52 +1031,67 @@ namespace Showlist2026.Services
 
         private async Task<bool> RefreshShowDatesCore()
         {
+            Dictionary<string, long> showupdates;
             try
             {
-            Dictionary<string, long> showupdates = await $"{_options.TvMazeBaseUrl}/updates/shows".GetJsonAsync<Dictionary<string, long>>();
-
-            List<Show> slist = _db.Shows.ToList();
-            // Index by TVMaze show id once. The TVMaze updates feed and the local show table
-            // are each ~tens of thousands of rows, so a per-update FirstOrDefault scan was O(n^2).
-            var byShowId = slist
-                .GroupBy(a => a.showid)
-                .ToDictionary(g => g.Key, g => g.First());
-            foreach (var su in showupdates)
-            {
-                long sux = long.Parse(su.Key);
-                byShowId.TryGetValue(sux, out Show s);
-                double p = Math.Floor((double)sux / 250);
-
-                if (s != null)
-                {
-                    if (s.updated != su.Value.ToString() || s.page != p)
-                    {
-                        s.page = (long) p;
-                        s.updated = su.Value.ToString();
-                        s.needsupdate = true;
-                    }
-                }
-                else
-                {
-                    Show snew = new Show()
-                    {
-                        page = (long)p,
-                        showid =  sux,
-                        updated = su.Value.ToString(),
-                        needsupdate = true,
-                };
-                    _db.Add(snew);
-                }
-            }
+                showupdates = await $"{_options.TvMazeBaseUrl}/updates/shows".GetJsonAsync<Dictionary<string, long>>();
             }
             catch (Exception e)
             {
-                _logger.LogError("Refresh show dates failed " + e.Message);
+                // Used to log just the message, carry on, and report success.
+                _logger.LogError(e, "Refresh show dates failed: could not fetch the TVMaze updates feed");
+                return false;
+            }
+
+            // Compare against a light projection, then load (tracked) only the shows that actually
+            // changed. This used to load every show as a full tracked row - summaries, image
+            // URLs and all, for the whole TVMaze mirror - every hour, to compare four columns.
+            var byShowId = _db.Shows
+                .Select(a => new { a.Id, a.showid, a.updated, a.page })
+                .ToList()
+                .GroupBy(a => a.showid)
+                .ToDictionary(g => g.Key, g => g.OrderBy(a => a.Id).First());
+
+            var changes = new Dictionary<int, (long page, string updated)>();
+            foreach (var su in showupdates)
+            {
+                if (!long.TryParse(su.Key, out long sux)) continue;
+                long p = (long)Math.Floor((double)sux / 250);
+                var updated = su.Value.ToString();
+
+                if (byShowId.TryGetValue(sux, out var existing))
+                {
+                    if (existing.updated != updated || existing.page != p)
+                        changes[existing.Id] = (p, updated);
+                }
+                else
+                {
+                    _db.Add(new Show
+                    {
+                        page = p,
+                        showid = sux,
+                        updated = updated,
+                        needsupdate = true,
+                    });
+                }
+            }
+
+            if (changes.Count > 0)
+            {
+                var ids = changes.Keys.ToList();
+                foreach (var s in _db.Shows.Where(a => ids.Contains(a.Id)).ToList())
+                {
+                    var (p, updated) = changes[s.Id];
+                    s.page = p;
+                    s.updated = updated;
+                    s.needsupdate = true;
+                }
             }
 
             await _db.SaveChangesAsync();
+            _logger.LogInformation("RefreshShowDates: {Changed} shows marked for update, {New} new",
+                changes.Count, showupdates.Count(su => long.TryParse(su.Key, out var id) && !byShowId.ContainsKey(id)));
             return true;
-
         }
 
 
