@@ -1935,57 +1935,47 @@ namespace Showlist2026.Services
 
             if (!showGenreIds.Any()) return new List<Show>();
 
-            // Build all exclusion sets from user filter settings
-            // Exclude shows explicitly hidden OR already wanted (already decided on)
-            var excludedShowIds = _db.Shows
-                .Where(s => s.Wanted != null)
-                .Select(s => s.Id).ToHashSet();
-            var excludedNetworkIds = _db.Networks.Where(n => n.Wanted == false).Select(n => n.Id).ToHashSet();
-            var excludedWebNetworkIds = _db.WebNetworks.Where(n => n.Wanted == false).Select(n => n.Id).ToHashSet();
-            var excludedTypeIds = _db.Types.Where(t => t.Wanted == false).Select(t => t.Id).ToHashSet();
-            var excludedLanguageIds = _db.Languages.Where(l => l.Wanted == false).Select(l => l.Id).ToHashSet();
-            var excludedCountryIds = _db.Countrys.Where(c => c.Wanted == false).Select(c => c.Id).ToHashSet();
-            var excludedGenreIds = _db.GenreTexts.Where(g => g.Wanted == false).Select(g => g.Id).ToHashSet();
-
-            var similar = _db.Genres
-                .Where(g => g.show != null && g.show.Id != showId
-                    && g.genretext != null && showGenreIds.Contains(g.genretext.Id))
-                .GroupBy(g => g.show.Id)
-                .Select(g => new { ShowId = g.Key, MatchCount = g.Count() })
+            // Filter and rank in the database, then load full data for just the top `max`.
+            // This used to pull every show sharing a genre - for "Drama" that is a large slice of
+            // the whole TVMaze mirror, with network/country/type/language/genres included - on
+            // every Show page view, only to discard all but five.
+            // Excluded: shows already decided on (Wanted set) and anything the user has
+            // excluded by network, web network, type, language, country or genre.
+            var topIds = _db.Shows
+                .Where(s => s.Id != showId && s.Wanted == null)
+                .Where(s => s.Networks == null || s.Networks.Wanted != false)
+                .Where(s => s.WebNetworks == null || s.WebNetworks.Wanted != false)
+                .Where(s => s.Types == null || s.Types.Wanted != false)
+                .Where(s => s.Languages == null || s.Languages.Wanted != false)
+                .Where(s => s.Networks == null || s.Networks.country == null || s.Networks.country.Wanted != false)
+                .Where(s => s.WebNetworks == null || s.WebNetworks.country == null || s.WebNetworks.country.Wanted != false)
+                .Where(s => !s.Genres.Any(g => g.genretext != null && g.genretext.Wanted == false))
+                .Select(s => new
+                {
+                    s.Id,
+                    MatchCount = s.Genres.Count(g => g.genretext != null && showGenreIds.Contains(g.genretext.Id))
+                })
+                .Where(x => x.MatchCount > 0)
                 .OrderByDescending(x => x.MatchCount)
+                .ThenBy(x => x.Id)
+                .Take(max)
+                .Select(x => x.Id)
                 .ToList();
 
-            var candidateIds = similar.Select(s => (int)s.ShowId).ToList();
-            var candidates = _db.Shows
+            if (topIds.Count == 0) return new List<Show>();
+
+            var shows = _db.Shows
                 .Include(s => s.Networks).ThenInclude(n => n.country)
                 .Include(s => s.WebNetworks).ThenInclude(w => w.country)
                 .Include(s => s.Types)
                 .Include(s => s.Languages)
                 .Include(s => s.Genres).ThenInclude(g => g.genretext)
-                .Where(s => candidateIds.Contains(s.Id))
+                .Where(s => topIds.Contains(s.Id))
                 .AsNoTracking()
                 .ToList();
 
-            // Apply all user filters - exclude if any filter matches
-            var filtered = candidates.Where(s =>
-            {
-                if (excludedShowIds.Contains(s.Id)) return false;
-                if (s.Networks != null && excludedNetworkIds.Contains(s.Networks.Id)) return false;
-                if (s.WebNetworks != null && excludedWebNetworkIds.Contains(s.WebNetworks.Id)) return false;
-                if (s.Types != null && excludedTypeIds.Contains(s.Types.Id)) return false;
-                if (s.Languages != null && excludedLanguageIds.Contains(s.Languages.Id)) return false;
-                if (s.Networks?.country != null && excludedCountryIds.Contains(s.Networks.country.Id)) return false;
-                if (s.WebNetworks?.country != null && excludedCountryIds.Contains(s.WebNetworks.country.Id)) return false;
-                if (s.Genres != null && s.Genres.Any(g => g.genretext != null && excludedGenreIds.Contains(g.genretext.Id))) return false;
-                return true;
-            });
-
-            // Preserve the original similarity ranking
-            var rankedIds = similar.Select(s => (int)s.ShowId).ToList();
-            return filtered
-                .OrderBy(s => rankedIds.IndexOf(s.Id))
-                .Take(max)
-                .ToList();
+            // Preserve the similarity ranking
+            return shows.OrderBy(s => topIds.IndexOf(s.Id)).ToList();
         }
 
         public List<Show> FindDuplicateShows()

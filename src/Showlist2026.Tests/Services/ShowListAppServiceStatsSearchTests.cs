@@ -243,6 +243,50 @@ public class ShowListAppServiceStatsSearchTests
     }
 
     [Fact]
+    public void GetSimilarShows_HonoursEveryExclusionFilter_AndCapsTheResult()
+    {
+        using var db = new TestDb();
+        int targetId;
+        using (var ctx = db.CreateContext())
+        {
+            var drama = TestData.NewGenreText("Drama");
+            var hated = TestData.NewGenreText("Reality", wanted: false);
+            var badCountry = TestData.NewCountry("XX");
+            badCountry.Wanted = false;
+
+            var target = TestData.NewShow("Target");
+            void Genres(Showlist2026.Entities.Show sh, params Showlist2026.Entities.GenreText[] gs)
+            {
+                foreach (var g in gs) ctx.Genres.Add(new Showlist2026.Entities.Genre { show = sh, genretext = g });
+            }
+            var excludedNetwork = TestData.NewShow("Excluded Network", network: TestData.NewNetwork("N1", wanted: false));
+            var excludedCountry = TestData.NewShow("Excluded Country", network: TestData.NewNetwork("N2", country: badCountry));
+            var excludedGenre = TestData.NewShow("Excluded Genre");
+            var hidden = TestData.NewShow("Hidden", wanted: false);
+            ctx.Shows.AddRange(target, excludedNetwork, excludedCountry, excludedGenre, hidden);
+            Genres(target, drama);
+            Genres(excludedNetwork, drama);
+            Genres(excludedCountry, drama);
+            Genres(excludedGenre, drama, hated);
+            Genres(hidden, drama);
+            for (int i = 0; i < 4; i++)
+            {
+                var ok = TestData.NewShow($"Eligible {i}");
+                ctx.Shows.Add(ok);
+                Genres(ok, drama);
+            }
+            ctx.SaveChanges();
+            targetId = target.Id;
+        }
+
+        var results = TestFactory.CreateAppService(db).GetSimilarShows(targetId, max: 3);
+
+        Assert.Equal(3, results.Count);
+        Assert.All(results, s => Assert.StartsWith("Eligible", s.name));
+        Assert.All(results, s => Assert.NotEmpty(s.Genres!)); // full data still loaded for display
+    }
+
+    [Fact]
     public void GetSimilarShows_ReturnsEmpty_WhenTargetShowHasNoGenres()
     {
         using var db = new TestDb();
