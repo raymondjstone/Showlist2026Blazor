@@ -77,11 +77,17 @@ namespace Showlist2026.Services
         /// Refreshes every TVMaze show page (at least 200). Can take hours, so the Admin page
         /// queues it on Hangfire rather than running it inside the browser connection.
         /// </summary>
-        public Task<bool> RefreshAllShowPages()
+        public async Task<bool> RefreshAllShowPages()
         {
             int max = GetEstimatedPageMax();
             if (max < 200) max = 200;
-            return RefreshShowPage(0, max);
+            // Hangfire records any job that returns as Succeeded, whatever it returns. Throw so a
+            // run that didn't happen (another show-data job held the lock) shows as Failed on the
+            // dashboard, and Hangfire's automatic retry runs it again later.
+            if (!await RefreshShowPage(0, max))
+                throw new InvalidOperationException(
+                    "Refresh Show Pages did not run: another show-data job was running. Hangfire will retry it.");
+            return true;
         }
         public Task<bool> RefreshShowPage(int pagenofrom, int pagenoto) =>
             RunExclusive(_locks.ShowData, "RefreshShowPage", () => RefreshShowPageCore(pagenofrom, pagenoto));
@@ -780,10 +786,20 @@ namespace Showlist2026.Services
                         su = await ($"{_options.TvMazeBaseUrl}/shows/" + s.showid.ToString())
                             .GetJsonAsync<TVMazeShowData>();
                     }
-                    catch 
+                    catch (FlurlHttpException ex) when (ex.StatusCode == 404)
                     {
+                        // TVMaze has deleted the show. Without this it kept needsupdate and was
+                        // fetched again on every run (every 20 minutes) forever. Its local data and
+                        // watched state are kept; only the retry stops.
+                        _logger.LogWarning("Show {ShowId} ({ShowName}) no longer exists on TVMaze; no longer refreshing it",
+                            s.showid, s.name);
+                        s.needsupdate = false;
                         su = null;
-                        //return false;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Failed to fetch show {ShowId}; will retry next run", s.showid);
+                        su = null;
                     }
 
                     if (su != null && su.Id != 0)

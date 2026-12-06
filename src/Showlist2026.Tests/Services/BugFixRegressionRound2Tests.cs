@@ -80,6 +80,83 @@ public class BugFixRegressionRound2Tests
     }
 
     [Fact]
+    public async Task RefreshAllShowPages_Throws_WhenSkippedByTheLock_SoHangfireMarksItFailed()
+    {
+        using var db = new TestDb();
+        using var ctx = db.CreateContext();
+        ctx.Shows.Add(TestData.NewShow("Show", showid: 1));
+        ctx.SaveChanges();
+        var locks = new JobLocks();
+        var service = new ShowListBackgroundService(ctx, NullLogger<ShowListBackgroundService>.Instance,
+            Options.Create(TestFactory.Options()), new FakeNotificationService(), locks);
+
+        await locks.ShowData.WaitAsync();
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.RefreshAllShowPages());
+        }
+        finally
+        {
+            locks.ShowData.Release();
+        }
+    }
+
+    [Fact]
+    public async Task RefreshShows_ShowDeletedOnTvMaze_StopsBeingRetried_AndKeepsItsData()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWith("Not Found", 404);
+
+        using var db = new TestDb();
+        int showId;
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Gone", showid: 4242);
+            show.needsupdate = true;
+            TestData.NewEpisode(show, 1, 1, episodeid: 1, watched: true);
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).RefreshShows());
+        }
+
+        using var verify = db.CreateContext();
+        var saved = verify.Shows.Include(s => s.Episodes).Single(s => s.Id == showId);
+        Assert.False(saved.needsupdate);
+        Assert.True(Assert.Single(saved.Episodes!).Watched);
+    }
+
+    [Fact]
+    public async Task RefreshShows_TransientError_KeepsTheShowQueued()
+    {
+        using var httpTest = new HttpTest();
+        httpTest.RespondWith("server error", 500);
+
+        using var db = new TestDb();
+        int showId;
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Flaky", showid: 4243);
+            show.needsupdate = true;
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+            showId = show.Id;
+        }
+
+        using (var ctx = db.CreateContext())
+        {
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).RefreshShows());
+        }
+
+        using var verify = db.CreateContext();
+        Assert.True(verify.Shows.Find(showId)!.needsupdate);
+    }
+
+    [Fact]
     public async Task RefreshShows_IsSkipped_WhileAnotherShowDataJobHoldsTheLock()
     {
         using var db = new TestDb();
