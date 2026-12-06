@@ -20,15 +20,62 @@ namespace Showlist2026.Services
         private readonly ILogger<ShowListBackgroundService> _logger;
         private readonly ShowlistOptions _options;
         private readonly INotificationService _notifications;
+        private readonly JobLocks _locks;
 
+        // `locks` is the app-wide singleton in production; when omitted (tests, ad-hoc use) the
+        // instance gets its own private gates.
         public ShowListBackgroundService(ShowlistDbContext db, ILogger<ShowListBackgroundService> logger,
-            IOptions<ShowlistOptions> options, INotificationService notifications)
+            IOptions<ShowlistOptions> options, INotificationService notifications, JobLocks? locks = null)
         {
             _db = db;
             _logger = logger;
             _options = options.Value;
             _notifications = notifications;
+            _locks = locks ?? new JobLocks();
         }
+
+        /// <summary>
+        /// Runs <paramref name="work"/> only if no other job holding <paramref name="gate"/> is
+        /// running. By default a busy gate means skip (returns false) - the next scheduled run
+        /// picks the work up. Pass <paramref name="wait"/> for jobs that must not be starved.
+        /// </summary>
+        private async Task<bool> RunExclusive(SemaphoreSlim gate, string jobName, Func<Task<bool>> work,
+            TimeSpan? wait = null)
+        {
+            if (!await gate.WaitAsync(wait ?? TimeSpan.Zero))
+            {
+                _logger.LogInformation("{Job} skipped: a conflicting job is still running", jobName);
+                return false;
+            }
+            try
+            {
+                return await work();
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        public Task<bool> RefreshNetworks() =>
+            RunExclusive(_locks.ShowData, "RefreshNetworks", () => RefreshNetworksCore());
+        public Task<bool> RefreshShows() =>
+            RunExclusive(_locks.ShowData, "RefreshShows", () => RefreshShowsCore());
+        // Only writes FolderName, which the refresh jobs no longer touch, so it needs no gate.
+        public Task<bool> PopulateShowFolderNames() => PopulateShowFolderNamesCore();
+        // Hourly and cheap, but it is what queues work for RefreshShows: if it simply skipped
+        // whenever a long refresh was running it could be starved for hours, so it waits.
+        public Task<bool> RefreshShowDates() =>
+            RunExclusive(_locks.ShowData, "RefreshShowDates", () => RefreshShowDatesCore(), TimeSpan.FromMinutes(30));
+        public Task<bool> ShowDownloadedJob() =>
+            RunExclusive(_locks.Files, "ShowDownloadedJob", () => ShowDownloadedJobCore());
+        public Task<bool> ScanDirectoryFull(string directory) =>
+            RunExclusive(_locks.Files, "ScanDirectoryFull", () => ScanDirectoryFullCore(directory));
+        public Task<bool> ResolveAliasFolders() =>
+            RunExclusive(_locks.Files, "ResolveAliasFolders", () => ResolveAliasFoldersCore());
+        public Task<bool> RefreshShowPage(int pagenofrom, int pagenoto) =>
+            RunExclusive(_locks.ShowData, "RefreshShowPage", () => RefreshShowPageCore(pagenofrom, pagenoto));
+
 
         public HomePageStats HomePageStats()
         {
@@ -44,7 +91,7 @@ namespace Showlist2026.Services
 
 
         // Takes in a page number and processes the 250 shows per page
-        public async Task<bool> RefreshNetworks()
+        private async Task<bool> RefreshNetworksCore()
         {
             List<Network> nlist = _db.Networks.ToList();
             List<Country> clist = _db.Countrys.ToList();
@@ -99,7 +146,9 @@ namespace Showlist2026.Services
                             {
                                 s.country = c;
                             }
-                            _db.Update(s);
+                            // s is tracked (loaded above), so only the changed columns are saved.
+                            // _db.Update(s) would mark every column modified and write back a
+                            // stale Wanted if the user changed this network's filter mid-run.
                         }
                     }
                     catch (Exception e)
@@ -276,12 +325,13 @@ namespace Showlist2026.Services
             return true;
         }
 
-        public async Task<bool> BacklogPage()
-        {
-            Show? s = _db.Shows.FirstOrDefault(a => a.needsupdate);
-            if (s == null) return false;
-            return await RefreshShowPage((int)s.page, (int)s.page);
-        }
+        public Task<bool> BacklogPage() =>
+            RunExclusive(_locks.ShowData, nameof(BacklogPage), async () =>
+            {
+                Show? s = _db.Shows.FirstOrDefault(a => a.needsupdate);
+                if (s == null) return false;
+                return await RefreshShowPageCore((int)s.page, (int)s.page);
+            });
 
         [Serializable]
         public class Jobparams
@@ -290,7 +340,10 @@ namespace Showlist2026.Services
         }
 
 
-        public async Task<bool> RefreshShowBatch()
+        public Task<bool> RefreshShowBatch() =>
+            RunExclusive(_locks.ShowData, nameof(RefreshShowBatch), RefreshShowBatchCore);
+
+        private async Task<bool> RefreshShowBatchCore()
         {
            long? pmax = _db.Shows.Max(a => a.page);
            var pmaxint = (int)(pmax?? 0);
@@ -300,7 +353,7 @@ namespace Showlist2026.Services
             {
                 // TODO: Previously used background job manager to enqueue PageJob.
                 // Now calling RefreshShowPage directly.
-                await RefreshShowPage(pageno, pageno);
+                await RefreshShowPageCore(pageno, pageno);
             }
             return true;
         }
@@ -313,7 +366,7 @@ namespace Showlist2026.Services
         }
 
         // Takes in a page number and processes the 250 shows per page
-        public async Task<bool> RefreshShowPage(int pagenofrom, int pagenoto)
+        private async Task<bool> RefreshShowPageCore(int pagenofrom, int pagenoto)
         {
 
             // (Previously pre-loaded every show in the page range with all navigations here,
@@ -628,7 +681,12 @@ namespace Showlist2026.Services
                                 s.needsupdate = false;
                             }
 
-                            _db.Update(s);
+                            // Existing shows are tracked, so change detection saves just the
+                            // columns refreshed here. _db.Update(s) marked EVERY column modified,
+                            // writing back stale Wanted/FolderName/Notes/Priority over any edit
+                            // made in the UI while this (long) job was running.
+                            if (isNewShow)
+                                _db.Add(s);
                         }
                     }
                 }
@@ -643,7 +701,7 @@ namespace Showlist2026.Services
         }
 
 
-        public async Task<bool> RefreshShows()
+        private async Task<bool> RefreshShowsCore()
         {
             try
             {
@@ -886,7 +944,8 @@ namespace Showlist2026.Services
                                     s.needsupdate = false;
                                 }
 
-                                _db.Update(s);
+                                // s is tracked; no _db.Update(s) - that would overwrite user
+                                // edits (Wanted, FolderName, Notes, Priority) made mid-run.
                             }
                         }
                     }
@@ -906,7 +965,7 @@ namespace Showlist2026.Services
 
 
 
-        public async Task<bool> PopulateShowFolderNames()
+        private async Task<bool> PopulateShowFolderNamesCore()
         {
             try
             {
@@ -941,8 +1000,7 @@ namespace Showlist2026.Services
 
                     if (!String.IsNullOrEmpty(foundname))
                     {
-                        s.FolderName = foundname.ToString();
-                        _db.Update(s);
+                        s.FolderName = foundname.ToString(); // tracked: saves only FolderName
                     }
 
 
@@ -965,7 +1023,7 @@ namespace Showlist2026.Services
             return (int) (x + 1);
         }
 
-        public async Task<bool> RefreshShowDates()
+        private async Task<bool> RefreshShowDatesCore()
         {
             try
             {
@@ -1113,13 +1171,22 @@ namespace Showlist2026.Services
                 var files = Directory.GetFiles(dirName, filter, SearchOption.AllDirectories).ToList();
                 foreach (var f in files)
                 {
-                    var fi = new FileInfo(f);
-                    if (daysOldToAllow < 0 || fi.LastWriteTime >= oldest)
+                    // Per-file guard: a file moved/deleted/locked after the listing (e.g. by
+                    // ResolveAliasFolders or a download client) must not drop the rest of the scan.
+                    try
                     {
-                        if (fi.Length >= minSizeAllowed)
+                        var fi = new FileInfo(f);
+                        if (daysOldToAllow < 0 || fi.LastWriteTime >= oldest)
                         {
-                            filesList.Add(fi);
+                            if (fi.Length >= minSizeAllowed)
+                            {
+                                filesList.Add(fi);
+                            }
                         }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogDebug(ex, "Skipping unreadable file {File}", f);
                     }
                 }
             }
@@ -1274,7 +1341,7 @@ namespace Showlist2026.Services
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
 
-        public async Task<bool> ShowDownloadedJob()
+        private async Task<bool> ShowDownloadedJobCore()
         {
             var foundShowFolder = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var UserShows = _db.Shows.Where(s => s.Wanted == true).AsNoTracking().ToList();
@@ -1442,7 +1509,7 @@ namespace Showlist2026.Services
             return true;
         }
 
-        public async Task<bool> ScanDirectoryFull(string directory)
+        private async Task<bool> ScanDirectoryFullCore(string directory)
         {
             if (string.IsNullOrWhiteSpace(directory))
                 throw new ArgumentException("Directory path is required.");
@@ -1640,7 +1707,7 @@ namespace Showlist2026.Services
         /// When an alias folder is found, renames it to the real show folder name.
         /// If the real folder already exists, merges contents (moves season/show sub-folders).
         /// </summary>
-        public async Task<bool> ResolveAliasFolders()
+        private async Task<bool> ResolveAliasFoldersCore()
         {
             try
             {

@@ -1,3 +1,4 @@
+using System.Linq;
 using Bunit;
 using Bunit.TestDoubles;
 using Showlist2026.Tests.TestInfrastructure;
@@ -16,13 +17,73 @@ public class NextUnwatchedPageTests : BlazorTestBase
         JSInterop.Mode = JSRuntimeMode.Loose;
     }
 
-    [Fact]
-    public async Task HandleKeyPressStatic_IsANoOpRequiredForJsInterop()
+    private (int firstEp, int secondEp) SeedTwoShowsOneBehind()
     {
-        // The instance-bound key handler does the real work; this static stub only exists
-        // because [JSInvokable] methods must be static or instance-callable via a DotNetObjectReference
-        // - covered directly since nothing in the browser ever calls back into it during tests.
-        await Showlist2026.Web.Components.Pages.NextUnwatched.HandleKeyPressStatic("j");
+        using var ctx = Db.CreateContext();
+        var a = TestData.NewShow("Alpha Show", wanted: true);
+        var ea = TestData.NewEpisode(a, 1, 1, DateTimeOffset.UtcNow.AddDays(-9));
+        var b = TestData.NewShow("Beta Show", wanted: true);
+        var eb = TestData.NewEpisode(b, 1, 1, DateTimeOffset.UtcNow.AddDays(-8));
+        ctx.Shows.AddRange(a, b);
+        ctx.SaveChanges();
+        return (ea.Id, eb.Id);
+    }
+
+    [Fact]
+    public async Task KeyJ_SelectsFirstRow_AndKeyW_MarksSelectedEpisodeWatched()
+    {
+        var (firstEp, secondEp) = SeedTwoShowsOneBehind();
+        var cut = Render<NextUnwatched>();
+        Assert.DoesNotContain("episode-row-selected", cut.Markup);
+
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("j"));
+        Assert.Single(cut.FindAll(".episode-row-selected"));
+
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("w"));
+
+        using var verify = Db.CreateContext();
+        var watched = new[] { firstEp, secondEp }.Count(id => verify.Episodes.Find(id)!.Watched);
+        Assert.Equal(1, watched);
+    }
+
+    [Fact]
+    public async Task KeyK_AtTop_And_KeyJ_AtBottom_StayWithinTheList()
+    {
+        SeedTwoShowsOneBehind();
+        var cut = Render<NextUnwatched>();
+
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("k")); // clamps to first row
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("j"));
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("j"));
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("j")); // clamps to last row
+
+        Assert.Single(cut.FindAll(".episode-row-selected"));
+        Assert.Contains("episode-row-selected", cut.Find("#unwatched-row-1").ClassName);
+    }
+
+    [Fact]
+    public async Task MarkingLastShowInActiveTab_FallsBackToAnotherTab()
+    {
+        using (var ctx = Db.CreateContext())
+        {
+            var one = TestData.NewShow("One Behind", wanted: true);
+            TestData.NewEpisode(one, 1, 1, DateTimeOffset.UtcNow.AddDays(-9));
+            var three = TestData.NewShow("Three Behind", wanted: true);
+            TestData.NewEpisode(three, 1, 1, DateTimeOffset.UtcNow.AddDays(-9));
+            TestData.NewEpisode(three, 1, 2, DateTimeOffset.UtcNow.AddDays(-8));
+            TestData.NewEpisode(three, 1, 3, DateTimeOffset.UtcNow.AddDays(-7));
+            ctx.Shows.AddRange(one, three);
+            ctx.SaveChanges();
+        }
+
+        var cut = Render<NextUnwatched>();
+        // Switch to the "1 Behind" tab and mark its only show watched via the keyboard.
+        cut.FindAll("button, a").First(e => e.TextContent.Contains("1 Behind")).Click();
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("j"));
+        await cut.InvokeAsync(() => cut.Instance.HandleKeyPress("w"));
+
+        // The "1 Behind" tab is gone; the page must show the remaining tab's content.
+        Assert.Contains("Three Behind", cut.Markup);
     }
 
     [Fact]

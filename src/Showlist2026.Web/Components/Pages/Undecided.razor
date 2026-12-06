@@ -84,7 +84,9 @@ else
             Tabs.Add(new AiringAroundNowTabModel(g.Key, g.ToList()));
         }
 
-        if (activeTab == null && Tabs.Any())
+        // Also reset when the active tab vanished (e.g. its last item was just actioned),
+        // otherwise the page shows no tab content at all.
+        if ((activeTab == null || !Tabs.Any(t => t._TabId == activeTab)) && Tabs.Any())
         {
             activeTab = Tabs.First()._TabId;
         }

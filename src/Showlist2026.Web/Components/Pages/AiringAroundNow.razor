@@ -142,7 +142,9 @@ else
             suggestedTab = Tabs.First()._TabId;
         }
 
-        activeTab = activeTab ?? suggestedTab;
+        // Keep the user's tab unless it no longer exists (its last item was just actioned).
+        if (activeTab == null || !Tabs.Any(t => t._TabId == activeTab))
+            activeTab = suggestedTab;
     }
 
     private string GetDaySuffix(int day)

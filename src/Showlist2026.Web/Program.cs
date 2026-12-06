@@ -28,6 +28,7 @@ builder.Services.AddDbContextFactory<ShowlistDbContext>(options =>
 
 // Services
 builder.Services.AddScoped<IShowListAppService, ShowListAppService>();
+builder.Services.AddSingleton<JobLocks>(); // shared so scheduled and manual runs never overlap
 builder.Services.AddScoped<IShowListBackgroundService, ShowListBackgroundService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IJobStatusService, JobStatusService>();

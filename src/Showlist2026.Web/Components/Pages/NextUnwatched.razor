@@ -241,23 +241,65 @@ else
         if (firstRender)
         {
             dotNetRef = DotNetObjectReference.Create(this);
+            // The handler calls back into THIS component instance through the object reference
+            // (a static [JSInvokable] can't see the page's selection or tabs). eval can't take
+            // arguments, so the reference is parked on window by a separate call first.
             await JS.InvokeVoidAsync("eval", @"
+                window._unwatchedSetRef = function(r) { window._unwatchedRef = r; };
+                if (window._unwatchedKeyHandler) { document.removeEventListener('keydown', window._unwatchedKeyHandler); }
                 window._unwatchedKeyHandler = function(e) {
+                    if (e.ctrlKey || e.altKey || e.metaKey) return;
                     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
-                    if (e.key === 'j' || e.key === 'k' || e.key === 'w') {
+                    if ((e.key === 'j' || e.key === 'k' || e.key === 'w') && window._unwatchedRef) {
                         e.preventDefault();
-                        DotNet.invokeMethodAsync('Showlist2026.Web', 'HandleKeyPress', e.key);
+                        window._unwatchedRef.invokeMethodAsync('HandleKeyPress', e.key);
                     }
                 };
                 document.addEventListener('keydown', window._unwatchedKeyHandler);
             ");
+            await JS.InvokeVoidAsync("_unwatchedSetRef", dotNetRef);
         }
     }
 
+    /// <summary>
+    /// Keyboard shortcuts advertised on the page: j/k move the selection down/up within the
+    /// active tab, w marks the selected row's episode as watched.
+    /// </summary>
     [JSInvokable("HandleKeyPress")]
-    public static async Task HandleKeyPressStatic(string key)
+    public async Task HandleKeyPress(string key)
     {
-        // Static method required for JS interop - instance version below handles actual logic
+        var rows = Tabs?.FirstOrDefault(t => t._TabId == activeTab)?._EpisodeList;
+        if (rows == null || rows.Count == 0) return;
+
+        switch (key)
+        {
+            case "j":
+                selectedIndex = Math.Min(selectedIndex + 1, rows.Count - 1);
+                break;
+            case "k":
+                selectedIndex = Math.Max(selectedIndex - 1, 0);
+                break;
+            case "w":
+                if (selectedIndex < 0 || selectedIndex >= rows.Count) return;
+                await HandleWatchedChanged((rows[selectedIndex].ep.Id, true));
+                // The list is rebuilt; keep the selection on the same position (now the next show).
+                var newRows = Tabs?.FirstOrDefault(t => t._TabId == activeTab)?._EpisodeList;
+                selectedIndex = newRows == null || newRows.Count == 0 ? -1 : Math.Min(selectedIndex, newRows.Count - 1);
+                break;
+            default:
+                return;
+        }
+
+        await InvokeAsync(StateHasChanged);
+        if (selectedIndex >= 0)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("eval",
+                    $"document.getElementById('unwatched-row-{selectedIndex}')?.scrollIntoView({{block:'nearest'}})");
+            }
+            catch { /* scrolling is cosmetic */ }
+        }
     }
 
     private async Task LoadData()
@@ -280,7 +322,9 @@ else
                 Tabs.Add(new AiringAroundNowTabModel(name, list));
         }
 
-        if (activeTab == null && Tabs.Any())
+        // Also reset when the active tab vanished (e.g. its last item was just actioned),
+        // otherwise the page shows no tab content at all.
+        if ((activeTab == null || !Tabs.Any(t => t._TabId == activeTab)) && Tabs.Any())
         {
             activeTab = Tabs.First()._TabId;
         }
@@ -324,6 +368,6 @@ else
     public void Dispose()
     {
         dotNetRef?.Dispose();
-        _ = JS.InvokeVoidAsync("eval", "if(window._unwatchedKeyHandler) { document.removeEventListener('keydown', window._unwatchedKeyHandler); }");
+        _ = JS.InvokeVoidAsync("eval", "if(window._unwatchedKeyHandler) { document.removeEventListener('keydown', window._unwatchedKeyHandler); window._unwatchedKeyHandler = null; } window._unwatchedRef = null;");
     }
 }

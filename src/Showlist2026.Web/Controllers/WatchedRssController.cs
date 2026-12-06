@@ -106,7 +106,9 @@ public class WatchedRssController : Controller
         sb.Append("d8:announce0:");
         sb.Append("4:infod");
         sb.Append($"6:lengthi0e");
-        sb.Append($"4:name{name.Length}:{name}");
+        // Bencode string lengths are in BYTES; name.Length (chars) breaks the file for any
+        // non-ASCII show name (e.g. "Café" is 4 chars but 5 UTF-8 bytes).
+        sb.Append($"4:name{Encoding.UTF8.GetByteCount(name)}:{name}");
         sb.Append($"12:piece lengthi16384e");
         sb.Append("6:pieces0:");
         sb.Append("ee");

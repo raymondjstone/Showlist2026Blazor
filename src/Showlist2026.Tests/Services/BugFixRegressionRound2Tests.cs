@@ -1,0 +1,151 @@
+using System.Text;
+using Flurl.Http.Testing;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Showlist2026.Data;
+using Showlist2026.Entities;
+using Showlist2026.Services;
+using Showlist2026.Tests.TestInfrastructure;
+using Showlist2026.Web.Controllers;
+using Xunit;
+
+namespace Showlist2026.Tests.Services;
+
+/// <summary>Regression tests for the second bug sweep (December 2026).</summary>
+public class BugFixRegressionRound2Tests
+{
+    /// <summary>Records which Show columns each SaveChanges marks as modified.</summary>
+    private sealed class ModifiedShowColumns : SaveChangesInterceptor
+    {
+        public HashSet<string> Columns { get; } = new();
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+        {
+            Record(eventData.Context!);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Record(eventData.Context!);
+            return ValueTask.FromResult(result);
+        }
+
+        private void Record(DbContext ctx)
+        {
+            ctx.ChangeTracker.DetectChanges();
+            foreach (var e in ctx.ChangeTracker.Entries<Show>().Where(e => e.State == EntityState.Modified))
+                foreach (var p in e.Properties.Where(p => p.IsModified))
+                    Columns.Add(p.Metadata.Name);
+        }
+    }
+
+    [Fact]
+    public async Task RefreshShows_DoesNotWriteUserOwnedColumns()
+    {
+        // Regression: _db.Update(s) marked every column modified, so a long refresh wrote back
+        // stale Wanted/FolderName/Notes/Priority over edits made in the UI while it ran.
+        using var httpTest = new HttpTest();
+        httpTest.RespondWithJson(new
+        {
+            id = 555, name = "Refreshed", status = "Running", updated = 1700000000, weight = 0,
+            network = new { id = 9, name = "HBO", country = new { name = "United States", code = "US", timezone = "America/New_York" } },
+            genres = new[] { "Drama" }, type = "Scripted", language = "English",
+        });
+        httpTest.RespondWithJson(Array.Empty<object>());
+
+        using var db = new TestDb();
+        using (var ctx = db.CreateContext())
+        {
+            var show = TestData.NewShow("Old", showid: 555, wanted: true, folderName: "Old", priority: 2);
+            show.needsupdate = true;
+            ctx.Shows.Add(show);
+            ctx.SaveChanges();
+        }
+
+        var spy = new ModifiedShowColumns();
+        var options = new DbContextOptionsBuilder<ShowlistDbContext>(db.Options).AddInterceptors(spy).Options;
+        using (var ctx = new ShowlistDbContext(options))
+            Assert.True(await TestFactory.CreateBackgroundService(ctx).RefreshShows());
+
+        Assert.Contains(nameof(Show.name), spy.Columns);
+        Assert.DoesNotContain(nameof(Show.Wanted), spy.Columns);
+        Assert.DoesNotContain(nameof(Show.FolderName), spy.Columns);
+        Assert.DoesNotContain(nameof(Show.Notes), spy.Columns);
+        Assert.DoesNotContain(nameof(Show.Priority), spy.Columns);
+    }
+
+    [Fact]
+    public async Task RefreshShows_IsSkipped_WhileAnotherShowDataJobHoldsTheLock()
+    {
+        using var db = new TestDb();
+        using var ctx = db.CreateContext();
+        var locks = new JobLocks();
+        var service = new ShowListBackgroundService(ctx, NullLogger<ShowListBackgroundService>.Instance,
+            Options.Create(TestFactory.Options()), new FakeNotificationService(), locks);
+
+        await locks.ShowData.WaitAsync();
+        try
+        {
+            Assert.False(await service.RefreshShows());
+            Assert.False(await service.RefreshShowPage(0, 0));
+        }
+        finally
+        {
+            locks.ShowData.Release();
+        }
+    }
+
+    [Fact]
+    public async Task ShowDownloadedJob_IsSkipped_WhileAnotherFileJobHoldsTheLock()
+    {
+        using var db = new TestDb();
+        using var ctx = db.CreateContext();
+        var locks = new JobLocks();
+        var service = new ShowListBackgroundService(ctx, NullLogger<ShowListBackgroundService>.Instance,
+            Options.Create(TestFactory.Options()), new FakeNotificationService(), locks);
+
+        await locks.Files.WaitAsync();
+        try
+        {
+            Assert.False(await service.ShowDownloadedJob());
+            Assert.False(await service.ResolveAliasFolders());
+        }
+        finally
+        {
+            locks.Files.Release();
+        }
+
+        // Lock released: the job runs again (no directories configured, so it just succeeds).
+        Assert.True(await service.ShowDownloadedJob());
+    }
+
+    [Fact]
+    public void DefaultFolderName_StripsCurlyApostrophe_LikeStraightOne()
+    {
+        // Regression: Replace(@"’", "") looked for the six literal characters ’.
+        var curly = TestData.NewShow("Grey’s Anatomy");
+        var straight = TestData.NewShow("Grey's Anatomy");
+
+        Assert.Equal("Greys Anatomy", curly.DefaultFolderName);
+        Assert.Equal(straight.DefaultFolderName, curly.DefaultFolderName);
+    }
+
+    [Fact]
+    public void WatchedRss_FakeTorrent_UsesUtf8ByteLengthForTheName()
+    {
+        using var db = new TestDb();
+        using var ctx = db.CreateContext();
+        var controller = new WatchedRssController(ctx);
+
+        var result = Assert.IsType<FileContentResult>(controller.Torrent(1, "Café.S01E01.torrent"));
+        var text = Encoding.UTF8.GetString(result.FileContents);
+
+        // "Café.S01E01" is 11 chars but 12 UTF-8 bytes; bencode needs the byte count.
+        Assert.Contains("4:name12:Café.S01E01", text);
+    }
+}

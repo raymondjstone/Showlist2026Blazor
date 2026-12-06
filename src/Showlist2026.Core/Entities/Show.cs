@@ -190,7 +190,7 @@ namespace Showlist2026.Entities
                 {
                     return "";
                 }
-                return "^" + name.Replace(@"&", ".and.").Replace(@"'", "").Replace(@"\u2019", "").Replace(@":", "").Replace(" ", ".").Replace(",", ".")
+                return "^" + name.Replace(@"&", ".and.").Replace(@"'", "").Replace("\u2019", "") /* not @"": a verbatim "\u2019" is six literal chars, not \u2019 */.Replace(@":", "").Replace(" ", ".").Replace(",", ".")
                     .Replace(@"#", ".").Replace(@"+", ".and.").Replace(@"!", ".")
                     .Replace(@"/", ".").Replace(@"\", ".").Replace(@"?", ".").Replace(@"-", ".").Replace("..",".").Trim();
             }

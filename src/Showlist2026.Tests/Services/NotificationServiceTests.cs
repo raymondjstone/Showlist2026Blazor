@@ -82,8 +82,27 @@ public class NotificationServiceTests
             Discord = new DiscordSettings { Enabled = true, WebhookUrl = "https://discord.example/webhook" }
         });
 
-        // SendAsync (unlike TestDiscordAsync) has no outer try/catch of its own - the failure
-        // must be swallowed inside SendDiscordAsync itself, or this throws and fails the test.
+        // SendAsync must swallow (and log) a channel failure so a broken channel never
+        // breaks the calling job - unlike TestDiscordAsync, which reports it.
         await service.SendAsync("Title", "Message");
+    }
+
+    [Fact]
+    public async Task TestDiscordAsync_ReportsFailure_WhenWebhookReturnsError()
+    {
+        // Regression: the sender used to swallow its own exception, so the Admin page's
+        // "Test Discord" button reported success even when the webhook rejected the post.
+        using var httpTest = new HttpTest();
+        httpTest.RespondWith("error", 500);
+
+        var service = Make(new NotificationOptions
+        {
+            Discord = new DiscordSettings { Enabled = true, WebhookUrl = "https://discord.example/webhook" }
+        });
+
+        var (success, error) = await service.TestDiscordAsync();
+
+        Assert.False(success);
+        Assert.False(string.IsNullOrEmpty(error));
     }
 }

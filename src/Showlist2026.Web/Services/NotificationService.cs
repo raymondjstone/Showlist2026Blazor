@@ -24,21 +24,32 @@ namespace Showlist2026.Web.Services
 
         public async Task SendAsync(string title, string message)
         {
+            // Each channel is independent: one failing must not stop the others, and a failed
+            // notification must never break the calling job - so log and carry on here.
             if (_options.Pushover.Enabled)
-            {
-                await SendPushoverAsync(title, message);
-            }
+                await TrySend("Pushover", title, () => SendPushoverAsync(title, message));
 
             if (_options.Discord.Enabled)
-            {
-                await SendDiscordAsync(title, message);
-            }
+                await TrySend("Discord", title, () => SendDiscordAsync(title, message));
 
             if (_options.Email.Enabled)
+                await TrySend("email", title, () => SendEmailAsync(title, message));
+        }
+
+        private async Task TrySend(string channel, string title, Func<Task> send)
+        {
+            try
             {
-                await SendEmailAsync(title, message);
+                await send();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to send {Channel} notification: {Title}", channel, title);
             }
         }
+
+        // The Test* methods call the senders directly so a real failure (bad key, unreachable
+        // webhook/SMTP host) is reported back to the admin page instead of being swallowed.
 
         public async Task<(bool success, string error)> TestPushoverAsync()
         {
@@ -85,57 +96,36 @@ namespace Showlist2026.Web.Services
             }
         }
 
+        // Senders throw on failure; callers decide whether to swallow (SendAsync) or report (Test*).
+
         private async Task SendPushoverAsync(string title, string message)
         {
-            try
+            var client = new PushoverClient(_options.Pushover.ApiKey);
+            var msg = new PushoverMessage(_options.Pushover.UserKey, message)
             {
-                var client = new PushoverClient(_options.Pushover.ApiKey);
-                var msg = new PushoverMessage(_options.Pushover.UserKey, message)
-                {
-                    Title = title,
-                    Sound = MessageSound.Magic
-                };
-                var result = await client.SendMessage(msg);
-                if (!result.Status)
-                {
-                    _logger.LogWarning("Pushover message send failed for: {Title}", title);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to send Pushover notification: {Title}", title);
-            }
+                Title = title,
+                Sound = MessageSound.Magic
+            };
+            var result = await client.SendMessage(msg);
+            if (!result.Status)
+                throw new InvalidOperationException("Pushover rejected the message (check the API and user keys).");
         }
 
         private async Task SendDiscordAsync(string title, string message)
         {
-            try
-            {
-                await _options.Discord.WebhookUrl
-                    .PostJsonAsync(new { content = $"**{title}**\n{message}" });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to send Discord notification: {Title}", title);
-            }
+            await _options.Discord.WebhookUrl
+                .PostJsonAsync(new { content = $"**{title}**\n{message}" });
         }
 
         private async Task SendEmailAsync(string title, string message)
         {
-            try
+            using var client = new SmtpClient(_options.Email.SmtpHost, _options.Email.SmtpPort)
             {
-                using var client = new SmtpClient(_options.Email.SmtpHost, _options.Email.SmtpPort)
-                {
-                    Credentials = new NetworkCredential(_options.Email.Username, _options.Email.Password),
-                    EnableSsl = true
-                };
-                var mail = new MailMessage(_options.Email.From, _options.Email.To, title, message);
-                await client.SendMailAsync(mail);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to send email notification: {Title}", title);
-            }
+                Credentials = new NetworkCredential(_options.Email.Username, _options.Email.Password),
+                EnableSsl = true
+            };
+            using var mail = new MailMessage(_options.Email.From, _options.Email.To, title, message);
+            await client.SendMailAsync(mail);
         }
     }
 }
