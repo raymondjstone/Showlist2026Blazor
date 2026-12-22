@@ -33,7 +33,7 @@ else
                     <a href="https://www.tvmaze.com/shows/@show.showid">@show.name</a>
                     @if (!string.IsNullOrEmpty(show.regexp))
                     {
-                        <a href="#" data-copy="@show.regexp" class="ms-2 text-muted" title="Copy regex to clipboard">
+                        <a role="button" data-copy="@show.regexp" class="ms-2 text-muted" title="Copy regex to clipboard">
                             <i class="fas fa-clipboard fa-sm"></i>
                         </a>
                     }
@@ -356,7 +356,7 @@ else
                     }
                     @(nextEpisode.EpNumberFormatted)
                 </div>
-                <div class="col-3">@nextEpisode.nameclean</div>
+                <div class="col-3">@nextEpisode.name</div>
                 <div class="col-7">@((MarkupString)nextEpisode.summaryclean)</div>
             </div>
 
@@ -381,7 +381,7 @@ else
                            @onclick="() => HandleWatchedChanged((nextEpisode.Id, false))"></i>
                     }
                     <span class="fw-semibold">@nextEpisode.EpNumberFormatted</span>
-                    <span>@nextEpisode.nameclean</span>
+                    <span>@nextEpisode.name</span>
                 </div>
                 <div class="text-muted small">
                     @if (nextEpisode.AirDateOffset2 != null)
@@ -836,7 +836,9 @@ else
         Tabs = new List<List<Episode>>();
         lastEpisode = null;
         var episodes = (show.Episodes ?? new List<Episode>()).OrderByDescending(e => e.season).ThenBy(e => e.number);
-        nextEpisode = episodes.FirstOrDefault(e => e.AiringTime >= DateTimeOffset.UtcNow);
+        // By air time: `episodes` runs newest season first, so with a later season already
+        // scheduled its premiere was shown instead of next week's episode.
+        nextEpisode = episodes.Where(e => e.AiringTime >= DateTimeOffset.UtcNow).MinBy(e => e.AiringTime);
         if (episodes.Any()) lastEpisode = episodes.Last();
 
         var tab = new List<Episode>();

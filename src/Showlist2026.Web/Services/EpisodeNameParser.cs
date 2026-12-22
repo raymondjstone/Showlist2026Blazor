@@ -5,21 +5,22 @@ namespace Showlist2026.Services;
 public static class EpisodeNameParser
 {
     // S01E02, S01E02E03, S01E02E03E04, SE01E02 (SHERLOCK-style), and the separated forms
-    // S01.E02 / S01 E02 / S01_E02 / S01-E02. Without the optional separator those fell through
+    // S01.E02 / S01 E02 / S01_E02 / S01-E02 / S01 - E02. Without the optional separator those fell through
     // to the season-less "E02" fallback and were read as SEASON 1 - marking the wrong episode.
-    private static readonly Regex SeMultiRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]?[Ee](?<episode>\d{1,4})(?:[Ee](?<extra>\d{1,4}))*");
+    private static readonly Regex SeMultiRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]{0,3}[Ee](?<episode>\d{1,4})(?:[Ee](?<extra>\d{1,4}))*");
     // S01E01-E10 range (also S01.E01-E10)
-    private static readonly Regex SeRangeRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]?[Ee](?<epStart>\d{1,4})\s*-\s*[Ee](?<epEnd>\d{1,4})");
+    private static readonly Regex SeRangeRegex = new(@"[Ss][Ee]?(?<season>\d{1,4})[ ._-]{0,3}[Ee](?<epStart>\d{1,4})\s*-\s*[Ee](?<epEnd>\d{1,4})");
     // "Season 3 Episode 2" / "Season.3.Episode.02"
     private static readonly Regex SeasonEpisodeWordsRegex = new(@"Season[ ._-]*(?<season>\d{1,4})[ ._-]*Episode[ ._-]*(?<episode>\d{1,4})", RegexOptions.IgnoreCase);
     // 01x02. Bounded by non-digits and capped at 2/3 digits so a resolution such as 1920x1080
     // or 1280x720 is not read as season 1920 episode 1080 (which also blocked the E02/Part
     // fallbacks below from ever running for that file).
     private static readonly Regex XRegex = new(@"(?<!\d)(?<season>\d{1,2})[xX](?<episode>\d{1,3})(?!\d)");
-    // Bare format: 102 = S1E02, 1202 = S12E02, delimited by . _ - or space
-    private static readonly Regex BareRegex = new(@"(?<=[\.\-_ ])(?<season>\d{1,2})(?<episode>\d{2})(?=[\.\-_ ])");
-    // No-season patterns: E02, E2 (no preceding S## or SE##)
-    private static readonly Regex BareEpisodeRegex = new(@"(?<![Ss][Ee]?\d{1,4})[Ee](?<episode>\d{1,4})");
+    // Bare format: 102 = S1E02, 1202 = S12E02, delimited by . _ - or space. Not the number of a
+    // codec tag written "H.264" / "x 265", which was read as season 2 episode 64/65.
+    private static readonly Regex BareRegex = new(@"(?<![\.\-_ ][HhXx][\.\-_ ](?=26[456]))(?<=[\.\-_ ])(?<season>\d{1,2})(?<episode>\d{2})(?=[\.\-_ ])");
+    // No-season patterns: E02, E2. Must start a word: "Se7en" is not episode 7.
+    private static readonly Regex BareEpisodeRegex = new(@"(?<![A-Za-z0-9])[Ee](?<episode>\d{1,4})");
     // Part 2, Part 02
     private static readonly Regex PartRegex = new(@"(?:^|[\.\-_ ])Part[\s\.\-_]*(?<episode>\d{1,4})(?:$|[\.\-_ ])", RegexOptions.IgnoreCase);
 

@@ -21,7 +21,7 @@
             <i class="fas fa-undo text-success" title="Undo given up" role="button"
                @onclick="() => OnUndoGivenUp.InvokeAsync((Episode.ep.Id, false))"></i>
             @(Episode.ep.EpNumberFormatted)
-            <a href="#" data-bs-toggle="popover" data-bs-html="true" data-bs-content="@Episode.ep.summarycleanwithimage">@Episode.ep.name</a>
+            <a role="button" class="link-primary text-decoration-underline" data-bs-toggle="popover" data-bs-html="true" data-bs-content="@Episode.ep.summarycleanwithimage">@Episode.ep.name</a>
         </div>
         <div class="col-1">
             @if (Episode.ep.show.Languages != null)

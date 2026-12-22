@@ -273,7 +273,7 @@ public class ShowListBackgroundServiceHttpTests
     }
 
     [Fact]
-    public async Task RefreshShowPage_TreatsPageAsEmpty_WhenTvMazeRequestFails()
+    public async Task RefreshShowPage_ReportsFailure_WhenTvMazeRequestFails()
     {
         using var httpTest = new HttpTest();
         httpTest.RespondWith("server error", 500);
@@ -282,7 +282,7 @@ public class ShowListBackgroundServiceHttpTests
         using var ctx = db.CreateContext();
         var service = TestFactory.CreateBackgroundService(ctx);
 
-        Assert.True(await service.RefreshShowPage(0, 0));
+        Assert.False(await service.RefreshShowPage(0, 0));
         Assert.Empty(ctx.Shows);
     }
 

@@ -61,7 +61,7 @@ public class DownloadedShowPageTests : BlazorTestBase
     }
 
     [Fact]
-    public void RendersUnWatchedLabel_WhenEpisodeIsWatched()
+    public void RendersWatchedLabel_WhenEpisodeIsWatched()
     {
         using (var ctx = Db.CreateContext())
         {
@@ -74,6 +74,6 @@ public class DownloadedShowPageTests : BlazorTestBase
 
         var cut = Render<DownloadedShow>();
 
-        Assert.Contains("UnWatched", cut.Markup);
+        Assert.Contains("<span>Watched</span>", cut.Markup);
     }
 }

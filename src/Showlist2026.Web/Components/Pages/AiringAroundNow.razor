@@ -86,6 +86,7 @@ else
             .ThenBy(a => a.ep.number).ToList();
 
         Tabs = new List<AiringAroundNowTabModel>();
+        suggestedTab = null;
 
         var newbies = new AiringAroundNowTabModel("New",
             userAirList.Where(a => !a.Activelyselected)
@@ -105,36 +106,14 @@ else
             suggestedTab = Tabs.Last()._TabId;
         }
 
-        var temp = new AiringAroundNowTabModel("", new List<EpFilter>());
-        DateTime lastDate = DateTime.MinValue;
-        foreach (var e in userAirList.Where(a => a.Activelyselected && !a.Missed))
+        // One tab per local day. The loop this replaces threw (and the page failed to load) when
+        // there was nothing new or missed and the first day listed was today with two episodes.
+        foreach (var day in userAirList.Where(a => a.Activelyselected && !a.Missed)
+                     .GroupBy(a => a.ep.AiringTime.ToLocalTime().Date))
         {
-            if (lastDate != ((DateTimeOffset)e.ep.AiringTime).ToLocalTime().Date)
-            {
-                var xx = ((DateTimeOffset)e.ep.AiringTime).ToLocalTime().Date;
-                if (temp._EpisodeList.Count > 0)
-                {
-                    Tabs.Add(temp);
-                }
-                string suffix = GetDaySuffix(((DateTimeOffset)e.ep.AiringTime).Date.Day);
-                temp = new AiringAroundNowTabModel(
-                    ((DateTimeOffset)e.ep.AiringTime).Date.ToString("dd") + suffix,
-                    new List<EpFilter>());
-            }
-            temp._EpisodeList.Add(e);
-            if (lastDate == DateTime.Today.Date)
-            {
+            Tabs.Add(new AiringAroundNowTabModel(day.Key.ToString("dd") + GetDaySuffix(day.Key.Day), day.ToList()));
+            if (day.Key == DateTime.Today)
                 suggestedTab = Tabs.Last()._TabId;
-            }
-            lastDate = ((DateTimeOffset)e.ep.AiringTime).ToLocalTime().Date;
-        }
-        if (temp._EpisodeList.Count > 0)
-        {
-            Tabs.Add(temp);
-            if (lastDate == DateTime.Today.Date)
-            {
-                suggestedTab = Tabs.Last()._TabId;
-            }
         }
 
         if (suggestedTab == null && Tabs.Any())

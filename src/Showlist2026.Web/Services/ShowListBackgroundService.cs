@@ -22,6 +22,13 @@ namespace Showlist2026.Services
         private readonly INotificationService _notifications;
         private readonly JobLocks _locks;
 
+        /// <summary>
+        /// How long to back off when TVMaze answers 429 (it allows about 20 calls per 10 seconds).
+        /// Settable so tests don't have to sit through it.
+        /// </summary>
+        internal TimeSpan RateLimitDelay { get; set; } = TimeSpan.FromSeconds(10);
+        private const int MaxRateLimitRetries = 3;
+
         // `locks` is the app-wide singleton in production; when omitted (tests, ad-hoc use) the
         // instance gets its own private gates.
         public ShowListBackgroundService(ShowlistDbContext db, ILogger<ShowListBackgroundService> logger,
@@ -57,6 +64,41 @@ namespace Showlist2026.Services
             }
         }
 
+        /// <summary>
+        /// GETs JSON from TVMaze, waiting and retrying when it rate-limits us. Only the episode
+        /// fetch used to do this: every other call just failed on a 429 and went straight on to the
+        /// next one, so a refresh skipped long runs of networks and shows - and as followed shows
+        /// are first in the queue, they were the ones skipped. Other errors go to the caller.
+        /// </summary>
+        private async Task<T> GetTvMazeJson<T>(string url)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await url.GetJsonAsync<T>();
+                }
+                catch (FlurlHttpException ex) when (ex.StatusCode == 429 && attempt <= MaxRateLimitRetries)
+                {
+                    await Task.Delay(RateLimitDelay);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stops tracking shows, their episodes and genres once they have been saved. A refresh
+        /// covers tens of thousands of shows in one DbContext; keeping them all tracked made every
+        /// periodic save re-scan everything loaded so far and held it in memory for hours.
+        /// The small lookup tables (networks, genres' texts, ...) stay tracked.
+        /// </summary>
+        private void ForgetSavedShows()
+        {
+            foreach (var entry in _db.ChangeTracker.Entries()
+                         .Where(e => e.Entity is Show or Episode or Genre or TouchFile)
+                         .ToList())
+                entry.State = EntityState.Detached;
+        }
+
         public Task<bool> RefreshNetworks() =>
             RunExclusive(_locks.ShowData, "RefreshNetworks", () => RefreshNetworksCore());
         public Task<bool> RefreshShows() =>
@@ -82,11 +124,11 @@ namespace Showlist2026.Services
             int max = GetEstimatedPageMax();
             if (max < 200) max = 200;
             // Hangfire records any job that returns as Succeeded, whatever it returns. Throw so a
-            // run that didn't happen (another show-data job held the lock) shows as Failed on the
-            // dashboard, and Hangfire's automatic retry runs it again later.
+            // run that didn't happen (another show-data job held the lock) or missed pages shows
+            // as Failed on the dashboard, and Hangfire's automatic retry runs it again later.
             if (!await RefreshShowPage(0, max))
                 throw new InvalidOperationException(
-                    "Refresh Show Pages did not run: another show-data job was running. Hangfire will retry it.");
+                    "Refresh Show Pages did not complete: another show-data job was running, or some pages could not be fetched from TVMaze (see the log). Hangfire will retry it.");
             return true;
         }
         public Task<bool> RefreshShowPage(int pagenofrom, int pagenoto) =>
@@ -126,8 +168,8 @@ namespace Showlist2026.Services
                     i++;
                     try
                     {
-                        TVMaze.TVMazePage.Network nwork = await ($"{_options.TvMazeBaseUrl}/networks/" + i.ToString())
-                        .GetJsonAsync<TVMaze.TVMazePage.Network>();
+                        TVMaze.TVMazePage.Network nwork = await GetTvMazeJson<TVMaze.TVMazePage.Network>(
+                            $"{_options.TvMazeBaseUrl}/networks/{i}");
                         Network s = nlist.FirstOrDefault(a => a.networkid == nwork.Id);
                         if (nwork.Country == null)
                         {
@@ -167,6 +209,11 @@ namespace Showlist2026.Services
                             // stale Wanted if the user changed this network's filter mid-run.
                         }
                     }
+                    catch (FlurlHttpException e) when (e.StatusCode == 404)
+                    {
+                        // Ids have gaps; a missing one is normal.
+                        _logger.LogDebug("No TVMaze network with id {NetworkId}", i);
+                    }
                     catch (Exception e)
                     {
                         _logger.LogWarning(e, "Failed to refresh network {NetworkId}", i);
@@ -192,30 +239,12 @@ namespace Showlist2026.Services
             var episodesUrl = $"{_options.TvMazeBaseUrl}/shows/" + show.showid.ToString() + "/episodes?specials=1";
             try
             {
-                eps = await episodesUrl.GetJsonAsync<List<EpisodeData>>();
+                eps = await GetTvMazeJson<List<EpisodeData>>(episodesUrl);
             }
             catch (Exception e)
             {
-                if (e is FlurlHttpException { StatusCode: 429 })
-                {
-                    await Task.Delay(10000); //Rate limiting - wait, try again and add a pause
-
-                    try
-                    {
-                        eps = await episodesUrl.GetJsonAsync<List<EpisodeData>>();
-                    }
-                    catch (Exception retryEx)
-                    {
-                        _logger.LogWarning(retryEx, "Retry failed for show {ShowId} episodes", show.showid);
-                        return false;
-                    }
-                    await Task.Delay(5000);
-                }
-                else
-                {
-                    _logger.LogWarning(e, "Failed to fetch episodes for show {ShowId} ({ShowName})", show.showid, show.name);
-                    return false;
-                }
+                _logger.LogWarning(e, "Failed to fetch episodes for show {ShowId} ({ShowName})", show.showid, show.name);
+                return false;
             }
 
             //Cull removed episodes
@@ -404,13 +433,14 @@ namespace Showlist2026.Services
            var pmaxint = (int)(pmax?? 0);
 
             //TODO the page limit is not something that should be hardcoded.
+            bool ok = true;
             for (int pageno = 0; pageno < pmaxint+1; pageno++)
             {
                 // TODO: Previously used background job manager to enqueue PageJob.
                 // Now calling RefreshShowPage directly.
-                await RefreshShowPageCore(pageno, pageno);
+                ok &= await RefreshShowPageCore(pageno, pageno);
             }
-            return true;
+            return ok;
         }
 
 
@@ -439,24 +469,43 @@ namespace Showlist2026.Services
             List<Country> countrylist = _db.Countrys.ToList();
 
 
+            bool allPagesFetched = true;
             while (pagenofrom <= pagenoto)
             {
                 List<TVMazeShowData> shows;
                 try
                 {
-                    shows = await ($"{_options.TvMazeBaseUrl}/shows?page=" + pagenofrom.ToString())
-                        .GetJsonAsync<List<TVMazeShowData>>();
+                    shows = await GetTvMazeJson<List<TVMazeShowData>>(
+                        $"{_options.TvMazeBaseUrl}/shows?page={pagenofrom}");
                 }
-                catch 
+                catch (FlurlHttpException ex) when (ex.StatusCode == 404)
                 {
+                    shows = []; // past the last page: normal, the estimated maximum rounds up
+                }
+                catch (Exception ex)
+                {
+                    // Used to be swallowed, so a run with TVMaze unreachable reported success.
+                    _logger.LogWarning(ex, "Failed to fetch TVMaze show page {Page}", pagenofrom);
+                    allPagesFetched = false;
                     shows = [];
-                    //return false;
                 }
 
-
+                // One light query says which of the page's shows need no work. Every show used to
+                // be loaded with all its episodes (250 heavy queries a page) just to check a flag.
+                var pageShowIds = shows.Select(x => x.Id).ToList();
+                var upToDate = _db.Shows
+                    .Where(x => pageShowIds.Contains(x.showid))
+                    .Select(x => new { x.Id, x.showid, x.needsupdate })
+                    .ToList()
+                    .GroupBy(x => x.showid)
+                    .Where(g => !g.OrderBy(x => x.Id).First().needsupdate)
+                    .Select(g => g.Key)
+                    .ToHashSet();
 
                 foreach (var su in shows)
                 {
+                    if (upToDate.Contains(su.Id)) continue;
+
                     Show s = _db.Shows
                         .Where(s => s.showid == su.Id )
                 .Include(s => s.Types)
@@ -732,11 +781,12 @@ namespace Showlist2026.Services
                 // Save per page: a full refresh is 200+ pages over hours, and saving only at
                 // the end lost all of it to any failure or restart part-way through.
                 await _db.SaveChangesAsync();
+                ForgetSavedShows();
                 pagenofrom++;
 
             }
 
-            return true;
+            return allPagesFetched;
 
         }
 
@@ -745,24 +795,15 @@ namespace Showlist2026.Services
         {
             try
             {
-                // Order before Take: the batch is processed newest-update-first below, but the DB
-                // used to hand back an arbitrary 10000. AsSplitQuery: Genres + Episodes in one
-                // query is their cross product, for up to 10000 shows.
-                List<Show> slist = _db.Shows
+                // Only the ids up front; the shows themselves are loaded a chunk at a time below.
+                List<int> queue = _db.Shows
                     .Where(s => s.needsupdate)
                     // Followed shows first: the queue covers the whole TVMaze mirror, so a
                     // followed show's new episodes could wait behind thousands of others.
                     .OrderByDescending(s => s.Wanted == true)
                     .ThenByDescending(s => s.updated).ThenBy(s => s.Id)
                     .Take(10000)
-                    .AsSplitQuery()
-                    .Include(s => s.Types)
-                    .Include(s => s.Genres)
-                    .Include(s => s.WebNetworks)
-                    .Include(s => s.Networks)
-                    .Include(s => s.Networks.country)
-                    .Include(s => s.WebNetworks.country)
-                    .Include(s => s.Episodes)
+                    .Select(s => s.Id)
                     .ToList();
 
                 List<Type> typelist = _db.Types.ToList();
@@ -774,21 +815,33 @@ namespace Showlist2026.Services
                 List<Country> countrylist = _db.Countrys.ToList();
 
 
-                // Save every SaveEvery shows: a batch can be thousands of shows and take hours
-                // under TVMaze's rate limit; saving only at the end lost the lot to any failure.
+                // Load, refresh and save SaveEvery shows at a time: a batch can be thousands of
+                // shows and take hours under TVMaze's rate limit. Saving only at the end lost the
+                // lot to any failure, and loading all of them (with every episode) at the start
+                // held it all in memory and worked from hours-old data by the end.
                 const int SaveEvery = 25;
-                int processed = 0;
-                foreach (Show s in slist.Where(a => a.needsupdate)
-                             .OrderByDescending(s => s.Wanted == true).ThenByDescending(s => s.updated).ThenBy(s => s.Id))
+                foreach (var chunk in queue.Chunk(SaveEvery))
                 {
-                    if (++processed % SaveEvery == 0)
-                        await _db.SaveChangesAsync();
+                List<int> chunkIds = chunk.ToList();
+                List<Show> slist = _db.Shows
+                    .Where(s => chunkIds.Contains(s.Id) && s.needsupdate)
+                    // Genres + Episodes in one query would be their cross product.
+                    .AsSplitQuery()
+                    .Include(s => s.Types)
+                    .Include(s => s.Genres)
+                    .Include(s => s.WebNetworks)
+                    .Include(s => s.Networks)
+                    .Include(s => s.Networks.country)
+                    .Include(s => s.WebNetworks.country)
+                    .Include(s => s.Episodes)
+                    .ToList();
 
+                foreach (Show s in slist.OrderBy(s => chunkIds.IndexOf(s.Id)))
+                {
                     TVMazeShowData su = new TVMazeShowData();
                     try
                     {
-                        su = await ($"{_options.TvMazeBaseUrl}/shows/" + s.showid.ToString())
-                            .GetJsonAsync<TVMazeShowData>();
+                        su = await GetTvMazeJson<TVMazeShowData>($"{_options.TvMazeBaseUrl}/shows/{s.showid}");
                     }
                     catch (FlurlHttpException ex) when (ex.StatusCode == 404)
                     {
@@ -1017,6 +1070,8 @@ namespace Showlist2026.Services
                 }
 
                 await _db.SaveChangesAsync();
+                ForgetSavedShows();
+                }
             }
             catch (Exception e)
             {
@@ -1089,7 +1144,9 @@ namespace Showlist2026.Services
 
         public int GetEstimatedPageMax()
         {
-            double x = (double)_db.Shows.Max(a => a.showid);
+            // Nullable: Max over an empty table throws, so on a fresh database the very job that
+            // does the initial load (Refresh Show Pages) failed.
+            double x = _db.Shows.Max(a => (long?)a.showid) ?? 0;
             x = Math.Floor(x / 250);
             return (int) (x + 1);
         }
@@ -1099,7 +1156,7 @@ namespace Showlist2026.Services
             Dictionary<string, long> showupdates;
             try
             {
-                showupdates = await $"{_options.TvMazeBaseUrl}/updates/shows".GetJsonAsync<Dictionary<string, long>>();
+                showupdates = await GetTvMazeJson<Dictionary<string, long>>($"{_options.TvMazeBaseUrl}/updates/shows");
             }
             catch (Exception e)
             {
@@ -1185,7 +1242,8 @@ namespace Showlist2026.Services
                 var alreadyCopied = _db.FriendCopies
                     .Where(c => c.FriendId == friend.Id)
                     .Select(c => c.FileName)
-                    .ToHashSet();
+                    .ToList()
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var c in candidates)
                 {
@@ -1226,7 +1284,12 @@ namespace Showlist2026.Services
                         var destFile = Path.Combine(destDir, fileinfo.Name);
                         if (!File.Exists(destFile))
                         {
-                            File.Copy(fileinfo.FullName, destFile);
+                            // Copy under a temporary name and rename when complete: a copy cut
+                            // short (share dropped, disk full, app stopped) left a truncated file
+                            // under the real name, which the next run took as already copied.
+                            var partFile = destFile + ".partial";
+                            File.Copy(fileinfo.FullName, partFile, overwrite: true);
+                            File.Move(partFile, destFile);
                             _logger.LogInformation("Copied '{FileName}' to friend '{FriendName}' at '{Dest}'",
                                 fileinfo.Name, friend.Name, destFile);
                         }
@@ -1369,6 +1432,26 @@ namespace Showlist2026.Services
 
             // Parsed fine, but no episode matched anywhere.
             return (directShow, null, directShow, parsed);
+        }
+
+        /// <summary>
+        /// The other episodes in a multi-episode file (S01E01E02, S01E01-E03) whose first episode
+        /// resolved to <paramref name="first"/>. Only the first used to be marked, so the rest
+        /// stayed on Missed / Next Unwatched although downloaded.
+        /// </summary>
+        private static IEnumerable<Episode> FurtherEpisodes(string fileName, Show show, Episode first,
+            Dictionary<int, Dictionary<(long season, long number), Episode>> episodesByShow)
+        {
+            var parsed = EpisodeNameParser.Parse(fileName);
+            if (parsed == null || parsed.Count < 2 || first.season == null
+                || !episodesByShow.TryGetValue(show.Id, out var eps))
+                yield break;
+
+            // `first` may be in a different season from the file name (alias offset, merged
+            // continuation folder); the rest of the file is in that same season.
+            foreach (var (_, number) in parsed.Skip(1))
+                if (eps.TryGetValue((first.season.Value, number), out var ep) && ep != first)
+                    yield return ep;
         }
 
         /// <summary>
@@ -1522,7 +1605,6 @@ namespace Showlist2026.Services
 
                 Episode episode = null;
                 Show show = null;
-                bool alreadyWatched = false;
                 if (fileinfo != null && fileinfo.DirectoryName != null && fileinfo.DirectoryName.Length > 5)
                 {
                     {
@@ -1568,27 +1650,22 @@ namespace Showlist2026.Services
                                     updateTouchrecord = true;
                                 }
                                 tf.Episode = episode;
-
-                                alreadyWatched = episode.Watched;
                             }
 
-                            if (episode != null && !alreadyWatched)
+                            if (episode != null)
                             {
-
-                                string Titletxt = $"{@show.FolderName??show.name}";
-                                string Messagetxt = $"{@episode.EpNumberFormatted} {@episode.name}";
-                                pendingNotifications.Add((Titletxt, Messagetxt, show.name));
-                                try
+                                var newlyDownloaded = FurtherEpisodes(fileinfo.Name, show, episode, episodesByShow)
+                                    .Prepend(episode)
+                                    .Where(e => !e.Watched)
+                                    .ToList();
+                                foreach (var ep in newlyDownloaded)
                                 {
+                                    pendingNotifications.Add(($"{show.FolderName ?? show.name}",
+                                        $"{ep.EpNumberFormatted} {ep.name}", show.name));
                                     //This will set the episode to being watched
-                                    episode.Watched = true;
-                                    if (episode.GivenUp) episode.GivenUp = false;
+                                    ep.Watched = true;
+                                    ep.GivenUp = false;
                                 }
-                                catch (Exception ex)
-                                {
-                                    _logger.LogWarning(ex, "Failed to add watched selection for episode {EpisodeId}", episode.Id);
-                                }
-
                             }
                         }
                     }
@@ -1616,8 +1693,6 @@ namespace Showlist2026.Services
                 }
             }
 
-            await CopyFilesToFriends(friendCopyCandidates);
-
             await _db.SaveChangesAsync();
 
             foreach (var (title, message, showName) in pendingNotifications)
@@ -1631,6 +1706,11 @@ namespace Showlist2026.Services
                     _logger.LogWarning(e, "Failed to send download notification for {ShowName}", showName);
                 }
             }
+
+            // Last, after the downloads are saved and announced: copying big files to a slow share
+            // can take hours, and an interruption used to lose the whole run's results.
+            await CopyFilesToFriends(friendCopyCandidates);
+            await _db.SaveChangesAsync();
 
             return true;
         }
@@ -1693,7 +1773,6 @@ namespace Showlist2026.Services
 
                 Episode episode = null;
                 Show show = null;
-                bool alreadyWatched = false;
                 if (fileinfo != null && fileinfo.DirectoryName != null && fileinfo.DirectoryName.Length > 5)
                 {
                     {
@@ -1714,21 +1793,19 @@ namespace Showlist2026.Services
                                     updateTouchrecord = true;
                                 }
                                 tf.Episode = episode;
-
-                                alreadyWatched = episode.Watched;
                             }
 
-                            if (episode != null && !alreadyWatched)
+                            if (episode != null)
                             {
-                                newlyMarked++;
-                                try
+                                var newlyDownloaded = FurtherEpisodes(fileinfo.Name, show, episode, episodesByShow)
+                                    .Prepend(episode)
+                                    .Where(e => !e.Watched)
+                                    .ToList();
+                                foreach (var ep in newlyDownloaded)
                                 {
-                                    episode.Watched = true;
-                                    if (episode.GivenUp) episode.GivenUp = false;
-                                }
-                                catch (Exception ex)
-                                {
-                                    _logger.LogWarning(ex, "Failed to add watched selection for episode {EpisodeId}", episode.Id);
+                                    newlyMarked++;
+                                    ep.Watched = true;
+                                    ep.GivenUp = false;
                                 }
                             }
                         }

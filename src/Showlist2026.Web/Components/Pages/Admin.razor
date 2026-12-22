@@ -366,11 +366,29 @@
         }
     }
 
+    /// <summary>
+    /// Reads an uploaded file, or reports why it can't and returns null. Uncaught, a file over
+    /// the limit ended the page's connection - and at 10 MB a large library's own export was.
+    /// </summary>
+    private async Task<string> ReadUpload(IBrowserFile file)
+    {
+        try
+        {
+            using var reader = new StreamReader(file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024));
+            return await reader.ReadToEndAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage($"Could not read {file.Name}: {ex.Message}", true);
+            return null;
+        }
+    }
+
     private async Task HandleImportFile(InputFileChangeEventArgs e)
     {
         var file = e.File;
-        using var reader = new StreamReader(file.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024));
-        importJson = await reader.ReadToEndAsync();
+        importJson = await ReadUpload(file);
+        if (importJson == null) return;
         StatusMessage($"File loaded ({file.Name}, {file.Size:N0} bytes). Click Import to proceed.", false);
     }
 
@@ -426,10 +444,10 @@
     private async Task HandleImportPathsFile(InputFileChangeEventArgs e)
     {
         var file = e.File;
-        using var reader = new StreamReader(file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024));
-        importPathsText = await reader.ReadToEndAsync();
         importPathsPreview = null;
         importPathsCommitResult = null;
+        importPathsText = await ReadUpload(file);
+        if (importPathsText == null) return;
         StatusMessage($"File loaded ({file.Name}, {file.Size:N0} bytes). Click Preview Matches to continue.", false);
     }
 

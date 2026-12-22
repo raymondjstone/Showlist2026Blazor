@@ -98,7 +98,7 @@ else
                                        @onclick="() => HandleWatchedChanged((ep.ep.Id, true))">
                                     </i>
                                     @(ep.ep.EpNumberFormatted)
-                                    <a href="#" data-bs-toggle="popover" data-bs-html="true" data-bs-content="@ep.ep.summarycleanwithimage">@ep.ep.name</a>
+                                    <a role="button" class="link-primary text-decoration-underline" data-bs-toggle="popover" data-bs-html="true" data-bs-content="@ep.ep.summarycleanwithimage">@ep.ep.name</a>
                                 </div>
                                 <div class="col-1">
                                     @if (ep.ep.show.Languages != null)

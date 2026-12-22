@@ -42,7 +42,7 @@ else
             <div class="row mb-1">
                 <div class="col-3">
                     <a href="/showlist/show/@i.Id" title="@i.summary">
-                        @i.nameclean
+                        @i.name
                     </a>
                 </div>
                 <div class="col-5">
@@ -90,7 +90,6 @@ else
     private IEnumerable<Show> filteredShows =>
         string.IsNullOrWhiteSpace(searchText)
             ? showSelections
-            // Match the raw name: nameclean is HTML-encoded, so "Law & Order" never matched "&".
             : showSelections.Where(s => s.name != null &&
                 s.name.Contains(searchText, StringComparison.OrdinalIgnoreCase));
 

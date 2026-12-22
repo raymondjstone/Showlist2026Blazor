@@ -323,7 +323,7 @@ namespace Showlist2026.Services
             var relevantShowIdsList = relevantShowIds.ToList();
             var selectedEps = _db.Episodes
                 .Where(a => a.AirDateOffset2 >= min && a.AirDateOffset2 <= max
-                && (includeWatched || !a.Watched)
+                && (includeWatched || (!a.Watched && !a.GivenUp))
                 && (firstshowOnly == false ||
                     (a.number == 1 && a.season == 1)
                     )
@@ -345,7 +345,7 @@ namespace Showlist2026.Services
             var recentMin = min > ninetyDaysAgo ? min : ninetyDaysAgo;
             var newShowEps = _db.Episodes
                 .Where(a => a.AirDateOffset2 >= recentMin && a.AirDateOffset2 <= max
-                && (includeWatched || !a.Watched)
+                && (includeWatched || (!a.Watched && !a.GivenUp))
                 && a.number == 1 && a.season == 1
                 && !relevantShowIdsList.Contains(a.show.Id)
                 )
@@ -370,7 +370,7 @@ namespace Showlist2026.Services
                 {
                     ignoredEps = _db.Episodes
                         .Where(a => a.AirDateOffset2 >= min && a.AirDateOffset2 <= max
-                            && (includeWatched || !a.Watched)
+                            && (includeWatched || (!a.Watched && !a.GivenUp))
                             && ignoredShowIds.Contains(a.show.Id))
                         .Include(s => s.show)
                         .Include(s => s.show.Languages)
@@ -416,7 +416,8 @@ namespace Showlist2026.Services
                 EpFilters.Add(ef);
             }
 
-            // Watched episodes were already excluded in the queries (unless includeWatched)
+            // Watched and given-up episodes were already excluded in the queries (unless
+            // includeWatched) - given-up ones are resolved here as they are on Missed.
             IEnumerable<EpFilter> filtered;
             if (includeIgnored)
             {
@@ -816,14 +817,15 @@ namespace Showlist2026.Services
             // premiered is stored ISO-formatted ("yyyy-MM-dd"), so match on a leading year rather
             // than the "/yyyy" substring this used to look for (which real TVMaze dates never
             // contain, silently making this pre-filter match nothing).
-            string yeara = min.Year.ToString();
-            string yearb = max.Year.ToString();
+            // Every year the window touches: 366 days from 31 December reaches 1 January two
+            // years on, and matching only the two end years dropped the whole year in between.
+            var years = Enumerable.Range(min.Year, max.Year - min.Year + 1).Select(y => y.ToString()).ToList();
 
             // Include what the cards and filter buttons need for just these shows. This used to
             // load EVERY row of Languages, Types, Genres (every show/genre link in the TVMaze
             // mirror), WebNetworks, Networks and Countries to get the navigations fixed up.
             var eps1 = _db.Shows
-                .Where(a => a.premiered != null && (a.premiered.StartsWith(yeara) || a.premiered.StartsWith(yearb)))
+                .Where(a => a.premiered != null && a.premiered.Length >= 4 && years.Contains(a.premiered.Substring(0, 4)))
                 .Include(a => a.Languages)
                 .Include(a => a.Types)
                 .Include(a => a.Networks).ThenInclude(n => n.country)
@@ -1377,7 +1379,8 @@ namespace Showlist2026.Services
             var downloads = _db.TouchFiles
                 .OrderByDescending(r => r.FileDate)
                 .Include(a => a.Episode)
-                .Include(a => a.Episode.show);
+                .Include(a => a.Episode.show)
+                .AsNoTracking();
 
             return Task.FromResult(downloads.Where(f => f.FileDate.Year == years || years == 0).ToList());
         }
@@ -1610,12 +1613,9 @@ namespace Showlist2026.Services
 
             if (genreId.HasValue)
             {
-                var showIdsWithGenre = _db.Genres
-                    .Where(g => g.genretext != null && g.genretext.Id == genreId.Value && g.show != null)
-                    .Select(g => g.show.Id)
-                    .ToHashSet();
-
-                query = query.Where(s => showIdsWithGenre.Contains(s.Id));
+                // In SQL: this used to fetch the id of every show in the genre (tens of thousands
+                // for "Drama") and send them all back as parameters.
+                query = query.Where(s => s.Genres.Any(g => g.genretext != null && g.genretext.Id == genreId.Value));
             }
 
             if (!string.IsNullOrWhiteSpace(wanted))
@@ -1642,7 +1642,9 @@ namespace Showlist2026.Services
 
             // Now get just the page of IDs, then load full details for those IDs only
             var pageIds = query
-                .OrderBy(s => s.name)
+                // Id breaks ties: with only the name, same-named shows had no fixed order, so
+                // they could repeat on one page and be missing from the next.
+                .OrderBy(s => s.name).ThenBy(s => s.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(s => s.Id)
@@ -1654,7 +1656,7 @@ namespace Showlist2026.Services
                 .Include(s => s.Types)
                 .Include(s => s.Languages)
                 .Where(s => pageIds.Contains(s.Id))
-                .OrderBy(s => s.name)
+                .OrderBy(s => s.name).ThenBy(s => s.Id)
                 .AsNoTracking()
                 .ToList();
 
@@ -1713,48 +1715,39 @@ namespace Showlist2026.Services
             using var _db = _dbFactory.CreateDbContext();
 
 
-            var wantedShowIds = _db.Shows
-                .Where(s => s.Wanted == true)
-                .Select(s => s.Id)
-                .ToList();
-
             var touchFileEpisodeIds = _db.TouchFiles
                 .Where(t => t.Episode != null)
                 .Select(t => t.Episode.Id)
                 .ToHashSet();
 
-            var watchedEpisodeIds = _db.Episodes
-                .Where(e => e.Watched)
-                .Select(e => e.Id)
-                .ToHashSet();
-
-            var downloadedIds = touchFileEpisodeIds.Union(watchedEpisodeIds).ToHashSet();
-
-            var shows = _db.Shows
-                .Where(s => wantedShowIds.Contains(s.Id))
-                .Include(s => s.Episodes)
-                .AsNoTracking()
-                .ToList();
+            // Only the columns needed: this loaded every episode of every followed show in full
+            // (summaries included), plus the id of every watched episode in the database.
+            // Given-up episodes you never downloaded are resolved, not missing, as on Missed and
+            // Next Unwatched; counting them kept a finished show below 100% for good.
+            var now = DateTimeOffset.UtcNow;
+            var airedByShow = _db.Episodes
+                .Where(e => e.show != null && e.show.Wanted == true && e.AirDateOffset2 < now)
+                .Select(e => new { e.Id, e.season, e.number, e.Watched, e.GivenUp, ShowId = e.show.Id, ShowName = e.show.name })
+                .ToList()
+                .Select(e => new { Ep = e, Downloaded = e.Watched || touchFileEpisodeIds.Contains(e.Id) })
+                .Where(x => x.Downloaded || !x.Ep.GivenUp)
+                .GroupBy(x => x.Ep.ShowId);
 
             var result = new List<DownloadProgressModel>();
-            foreach (var show in shows)
+            foreach (var airedEps in airedByShow)
             {
-                var airedEps = (show.Episodes ?? new List<Episode>())
-                    .Where(e => e.AirDateOffset2 < DateTimeOffset.UtcNow)
-                    .ToList();
-
-                if (airedEps.Count == 0) continue;
-
-                var downloaded = airedEps.Count(e => downloadedIds.Contains(e.Id));
-                var missing = airedEps.Where(e => !downloadedIds.Contains(e.Id))
-                    .OrderBy(e => e.season).ThenBy(e => e.number)
+                var total = airedEps.Count();
+                var downloaded = airedEps.Count(x => x.Downloaded);
+                var missing = airedEps.Where(x => !x.Downloaded)
+                    .OrderBy(x => x.Ep.season).ThenBy(x => x.Ep.number)
+                    .Select(x => new Episode { Id = x.Ep.Id, season = x.Ep.season, number = x.Ep.number })
                     .ToList();
 
                 result.Add(new DownloadProgressModel
                 {
-                    ShowName = show.name ?? "",
-                    ShowId = show.Id,
-                    TotalAiredEpisodes = airedEps.Count,
+                    ShowName = airedEps.First().Ep.ShowName ?? "",
+                    ShowId = airedEps.Key,
+                    TotalAiredEpisodes = total,
                     DownloadedEpisodes = downloaded,
                     MissingEpisodes = missing
                 });
@@ -1930,7 +1923,15 @@ namespace Showlist2026.Services
 
         public List<EpFilter> TonightsEpisodes()
         {
-            return AiringAroundNowForUser(0, 0);
+            // Today's episodes by local date. This asked for the window "now to now", a few
+            // milliseconds wide, so the Home page list was always empty. The query is padded
+            // because it filters on the stored air date, before the network's timezone applies.
+            var today = DateTime.Now.Date;
+            return AiringAroundNowForUser(-2, 2)
+                .Where(e => e.ep.AiringTime.ToLocalTime().Date == today)
+                .OrderBy(e => e.ep.AiringTime)
+                .ThenBy(e => e.ep.show.name)
+                .ToList();
         }
 
         public List<Show> GetSimilarShows(long showId, int max = 5)
@@ -2176,6 +2177,9 @@ namespace Showlist2026.Services
 
             // Aggregate show folders across all TV directories, merging if the same folder appears in multiple
             var showFolderData = new Dictionary<string, (long size, int fileCount, int seasonCount, string firstDir)>(StringComparer.OrdinalIgnoreCase);
+            // A directory can be configured more than once (e.g. one row per file filter);
+            // counting it per row multiplied every size.
+            var scannedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var tvdir in tvDirs)
             {
@@ -2183,6 +2187,8 @@ namespace Showlist2026.Services
                     continue;
 
                 var basePath = tvdir.Name.Trim();
+                if (!scannedRoots.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(basePath))))
+                    continue;
                 string[] dirs;
                 try
                 {
@@ -2199,7 +2205,7 @@ namespace Showlist2026.Services
 
                     try
                     {
-                        var files = Directory.GetFiles(dir, "*.*", SearchOption.AllDirectories);
+                        var files = Directory.GetFiles(dir, "*.*", RecursiveScanOptions);
                         foreach (var f in files)
                         {
                             var fi = new FileInfo(f);
@@ -2307,9 +2313,11 @@ namespace Showlist2026.Services
                     && ext != ".mpg" && ext != ".mpeg" && ext != ".webm")
                 { linesSkipped++; continue; }
 
-                var epParsed = EpisodeNameParser.ParseFirst(fileName);
-                long? seasonNum = epParsed?.season;
-                long? episodeNum = epParsed?.episode;
+                // Everything up to the highest episode is marked, so a multi-episode file counts
+                // as its last one (S01E09E10 used to leave E10 unwatched).
+                (long season, long episode)? epLast = EpisodeNameParser.Parse(fileName) is { Count: > 0 } eps ? eps[^1] : null;
+                long? seasonNum = epLast?.season;
+                long? episodeNum = epLast?.episode;
 
                 string showFolder = null;
                 for (int i = parts.Length - 2; i >= 0; i--)
@@ -2474,6 +2482,10 @@ namespace Showlist2026.Services
             }
 
             var allFiles = new List<DuplicateFileEntry>();
+            // Directories may be listed twice (one row per filter) or nested. A file reached both
+            // ways was reported as a duplicate of itself, and deleting the "copy" deleted the
+            // only file.
+            var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var tvdir in dirs)
             {
@@ -2494,13 +2506,17 @@ namespace Showlist2026.Services
                     // IgnoreInaccessible: one locked sub-folder (e.g. System Volume Information on
                     // a drive root) used to throw and drop the entire directory from the check.
                     var pattern = string.IsNullOrWhiteSpace(tvdir.Filter) ? "*.*" : tvdir.Filter.Trim();
-                    files = Directory.GetFiles(tvdir.Name.Trim(), pattern, RecursiveScanOptions)
+                    files = Directory.GetFiles(Path.GetFullPath(tvdir.Name.Trim()), pattern, RecursiveScanOptions)
                         .Select(f => new FileInfo(f))
-                        .Where(fi => fi.Length > 0 && videoExtensions.Contains(fi.Extension))
+                        // Exists: Length throws for a file moved since the listing, which dropped
+                        // the whole directory from the check.
+                        .Where(fi => fi.Exists && fi.Length > 0 && videoExtensions.Contains(fi.Extension))
+                        .Where(fi => seenFiles.Add(fi.FullName))
                         .ToList();
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    _logger.LogWarning(ex, "Duplicate check: cannot scan {Directory}", tvdir.Name);
                     continue;
                 }
 
@@ -2768,7 +2784,7 @@ namespace Showlist2026.Services
             // Build API URL for TV search
             // Newznab API: /api?t=tvsearch&apikey=KEY&q=ShowName or &tvdbid=ID
             var showName = Uri.EscapeDataString(show.name ?? "");
-            var apiUrl = $"{apiBase}/api?t=tvsearch&apikey={site.ApiKey}&q={showName}&cat=5000";
+            var apiUrl = $"{apiBase.TrimEnd('/')}/api?t=tvsearch&apikey={site.ApiKey}&q={showName}&cat=5000";
 
             crawledInfo.Url = apiUrl.Replace(site.ApiKey!, "[HIDDEN]"); // Don't expose API key in UI
             summary.DebugInfo.Add($"[{site.Name}] API: Using Newznab API");
@@ -2875,6 +2891,9 @@ namespace Showlist2026.Services
                     var errorCode = error.Attribute("code")?.Value;
                     var errorDesc = error.Attribute("description")?.Value;
                     summary.DebugInfo.Add($"[{siteName}] API Error: {errorCode} - {errorDesc}");
+                    // Indexers report a bad key or used-up quota this way with HTTP 200; without
+                    // this the page just said nothing was found.
+                    summary.Errors.Add($"{siteName}: {errorDesc ?? "error"} ({errorCode})");
                     return results;
                 }
 
@@ -2903,7 +2922,7 @@ namespace Showlist2026.Services
 
                     // Extract episode code from title
                     string? episodeCode = null;
-                    var epMatch = Regex.Match(title, @"S(\d{1,2})E(\d{1,3})(?!\d)", RegexOptions.IgnoreCase);
+                    var epMatch = Regex.Match(title, @"S(\d{1,4})E(\d{1,4})(?!\d)", RegexOptions.IgnoreCase); // up to 4: S2026E105
                     if (epMatch.Success)
                     {
                         var season = int.Parse(epMatch.Groups[1].Value);
@@ -3386,7 +3405,7 @@ namespace Showlist2026.Services
             // Build RSS feed URL for TV search
             // Newznab RSS feed: /rss?t=5000&dl=1&i=ID&r=APIKEY or /api?t=search&apikey=KEY&q=ShowName&cat=5000
             var showName = Uri.EscapeDataString(show.name ?? "");
-            var rssUrl = $"{rssBase}/api?t=tvsearch&r={site.RssApiKey}&q={showName}&cat=5000&dl=1";
+            var rssUrl = $"{rssBase.TrimEnd('/')}/api?t=tvsearch&r={site.RssApiKey}&q={showName}&cat=5000&dl=1";
 
             crawledInfo.Url = rssUrl.Replace(site.RssApiKey!, "[HIDDEN]"); // Don't expose API key in UI
             summary.DebugInfo.Add($"[{site.Name}] RSS: Using RSS feed");
@@ -3458,6 +3477,9 @@ namespace Showlist2026.Services
                     var errorCode = error.Attribute("code")?.Value;
                     var errorDesc = error.Attribute("description")?.Value;
                     summary.DebugInfo.Add($"[{siteName}] RSS Error: {errorCode} - {errorDesc}");
+                    // Indexers report a bad key or used-up quota this way with HTTP 200; without
+                    // this the page just said nothing was found.
+                    summary.Errors.Add($"{siteName}: {errorDesc ?? "error"} ({errorCode})");
                     return results;
                 }
 
@@ -3506,7 +3528,7 @@ namespace Showlist2026.Services
 
                     // Extract episode code from title
                     string? episodeCode = null;
-                    var epMatch = Regex.Match(title, @"S(\d{1,2})E(\d{1,3})(?!\d)", RegexOptions.IgnoreCase);
+                    var epMatch = Regex.Match(title, @"S(\d{1,4})E(\d{1,4})(?!\d)", RegexOptions.IgnoreCase); // up to 4: S2026E105
                     if (epMatch.Success)
                     {
                         var season = int.Parse(epMatch.Groups[1].Value);

@@ -36,6 +36,9 @@ public static class TestFactory
             context,
             NullLogger<ShowListBackgroundService>.Instance,
             Microsoft.Extensions.Options.Options.Create(options ?? Options()),
-            notifications ?? new FakeNotificationService());
+            notifications ?? new FakeNotificationService())
+        {
+            RateLimitDelay = TimeSpan.Zero
+        };
     }
 }

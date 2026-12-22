@@ -5,11 +5,19 @@ services:
       - "8080:8080"
     env_file:
       - .env
+    environment:
+      # Paths inside the container; the .env values only choose the host side of the mounts.
+      - Showlist__TvNameListPath=/tvnamelist/
+      - Showlist__ShowFolderBasePath=/tv_name_list/
+    restart: unless-stopped
     volumes:
       - ${Showlist__TvNameListPath:-./tvnamelist}:/tvnamelist
       - ${Showlist__ShowFolderBasePath:-./tv_name_list}:/tv_name_list
+    # The app migrates the database at startup and exits if it can't connect, and SQL Server
+    # takes a while to accept connections: wait for it.
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 
   db:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -20,6 +28,13 @@ services:
       - "1433:1433"
     volumes:
       - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
 
 volumes:
   sqldata:

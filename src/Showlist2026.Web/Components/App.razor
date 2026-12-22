@@ -67,6 +67,10 @@
                 var btn = e.target.closest('button, [role="button"], i.far, i.fas');
                 if (btn) {
                     bar.classList.add('active');
+                    // An action that changes nothing on the page never triggers the observer
+                    // below, and the bar ran for ever.
+                    clearTimeout(window._lbTimeout);
+                    window._lbTimeout = setTimeout(function () { bar.classList.remove('active'); }, 10000);
                 }
             });
 
@@ -198,8 +202,10 @@
                 }
             });
 
-            // Dismiss on click outside
+            // Dismiss on click outside, or on a trigger that is a link: navigating removes the
+            // trigger, so its popover would otherwise stay on screen over the next page.
             document.addEventListener('click', function (e) {
+                if (e.target.closest('[data-bs-toggle="popover"][href]')) { hideActive(); return; }
                 if (!e.target.closest('.popover') && !e.target.closest('[data-bs-toggle="popover"]')) {
                     hideActive();
                 }
@@ -248,9 +254,12 @@
             showCopyFeedback(btn);
         }
         function showCopyFeedback(btn) {
+            // A second click while the tick shows must not save the tick as the original icon.
+            if (btn._copyFeedback) return;
+            btn._copyFeedback = true;
             var orig = btn.className;
             btn.className = 'fas fa-check text-success';
-            setTimeout(function () { btn.className = orig; }, 1500);
+            setTimeout(function () { btn.className = orig; btn._copyFeedback = false; }, 1500);
         }
     </script>
 </body>

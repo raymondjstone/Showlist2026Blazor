@@ -77,7 +77,7 @@
                                         <td>
                                             @if (side.AiredEpisodes > 0)
                                             {
-                                                var pct = (int)(100.0 * side.WatchedEpisodes / side.AiredEpisodes);
+                                                var pct = Math.Min(100, (int)(100.0 * side.WatchedEpisodes / side.AiredEpisodes));
                                                 <div class="progress">
                                                     <div class="progress-bar bg-success" style="width:@(pct)%">@pct%</div>
                                                 </div>

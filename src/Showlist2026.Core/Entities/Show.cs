@@ -100,15 +100,16 @@ namespace Showlist2026.Entities
             }
         }
 
+        /// <summary>Plain text (Razor encodes it): the HTML-encoded name showed as "Tom &amp;amp; Jerry".</summary>
         public string select2ResultName
         {
             get
             {
                 if (ShowStart > DateTime.MinValue)
                 {
-                    return $"{nameclean} ({ShowStart.Year})";
+                    return $"{name} ({ShowStart.Year})";
                 }
-                return $"{nameclean}";
+                return name ?? "";
             }
         }
 
@@ -171,7 +172,10 @@ namespace Showlist2026.Entities
                 {
                     return "";
                 }
-                return regexp.Replace("^", "").Replace("..", ".").Replace("..", ".").Replace(".", " ").Trim();
+                // Characters Windows does not allow in a folder name are dropped: for "M*A*S*H"
+                // every friend copy and alias merge failed when creating the folder.
+                var folder = string.Concat(regexp.Replace("^", "").Split('*', '"', '<', '>', '|'));
+                return folder.Replace("..", ".").Replace("..", ".").Replace(".", " ").Trim();
             }
         }
 

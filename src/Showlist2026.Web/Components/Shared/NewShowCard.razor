@@ -92,7 +92,7 @@
                                     }
                                 </div>
                                 <div class="col-1">@firstEp.EpNumberFormatted</div>
-                                <div class="col-3">@firstEp.nameclean</div>
+                                <div class="col-3">@firstEp.name</div>
                                 <div class="col-7">@((MarkupString)firstEp.summaryclean)</div>
                             </div>
                             @if (firstEp.Id != lastEp.Id)
@@ -105,7 +105,7 @@
                                         }
                                     </div>
                                     <div class="col-1">@lastEp.EpNumberFormatted</div>
-                                    <div class="col-3">@lastEp.nameclean</div>
+                                    <div class="col-3">@lastEp.name</div>
                                     <div class="col-7">@((MarkupString)lastEp.summaryclean)</div>
                                 </div>
                             }

@@ -32,9 +32,14 @@
     [Parameter] public EventCallback OnCancel { get; set; }
 
     private string folderName;
+    private int? loadedShowId;
 
     protected override void OnParametersSet()
     {
+        // Only for a different show: this also runs whenever the parent re-renders, which
+        // threw away what had been typed.
+        if (loadedShowId == Show?.Id) return;
+        loadedShowId = Show?.Id;
         folderName = Show?.FolderName ?? Show?.SuggestedFolderName ?? Show?.DefaultFolderName;
     }
 

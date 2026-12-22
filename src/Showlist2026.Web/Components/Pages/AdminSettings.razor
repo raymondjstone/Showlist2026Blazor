@@ -75,7 +75,7 @@
                             <span class="badge @srcBadge">@setting.Source</span>
                         </td>
                         <td>
-                            <input type="text" class="form-control form-control-sm" style="min-width:200px"
+                            <input type="@(setting.IsSensitive ? "password" : "text")" autocomplete="off" class="form-control form-control-sm" style="min-width:200px"
                                    value="@setting.DbValue"
                                    @onchange="(e) => setting.NewDbValue = e.Value?.ToString()"
                                    placeholder="@(setting.IsSensitive ? "" : setting.DefaultValue)" />

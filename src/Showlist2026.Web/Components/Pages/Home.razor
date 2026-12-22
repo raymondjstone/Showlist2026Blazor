@@ -87,8 +87,8 @@ else
                                 <tr>
                                     <td>@job.JobName</td>
                                     <td class="text-muted small">@job.Cron</td>
-                                    <td>@(job.LastExecution?.ToString("dd MMM HH:mm") ?? "Never")</td>
-                                    <td>@(job.NextExecution?.ToString("dd MMM HH:mm") ?? "-")</td>
+                                    <td>@(job.LastExecution?.ToLocalTime().ToString("dd MMM HH:mm") ?? "Never")</td>
+                                    <td>@(job.NextExecution?.ToLocalTime().ToString("dd MMM HH:mm") ?? "-")</td>
                                     <td>
                                         <span class="badge @badgeClass">@job.LastStatus</span>
                                         @if (!string.IsNullOrEmpty(job.Error))

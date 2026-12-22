@@ -49,7 +49,7 @@
                    @onclick="() => OnGivenUpChanged.InvokeAsync((Episode.ep.Id, true))"></i>
             }
             @(Episode.ep.EpNumberFormatted)
-            <a href="#" data-bs-toggle="popover" data-bs-html="true" data-bs-content="@Episode.ep.summarycleanwithimage">@Episode.ep.name</a>
+            <a role="button" class="link-primary text-decoration-underline" data-bs-toggle="popover" data-bs-html="true" data-bs-content="@Episode.ep.summarycleanwithimage">@Episode.ep.name</a>
         </div>
         <div class="col-1">
             @if (Episode.ep.show.Languages != null)
@@ -90,7 +90,7 @@
             @if (Episode.ep.show.Genres != null)
             {
                 var first = true;
-                foreach (var g in Episode.ep.show.Genres)
+                foreach (var g in Episode.ep.show.Genres.Where(g => g.genretext != null))
                 {
                     if (!first)
                     {

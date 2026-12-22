@@ -88,7 +88,7 @@ public class ShowTests
     public void Select2ResultName_IncludesYear_WhenShowStartKnown()
     {
         var show = new Show { name = "Tom & Jerry", premiered = "1999-01-01" };
-        Assert.Equal("Tom &amp; Jerry (1999)", show.select2ResultName);
+        Assert.Equal("Tom & Jerry (1999)", show.select2ResultName);
     }
 
     [Fact]

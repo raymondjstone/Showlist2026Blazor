@@ -155,9 +155,7 @@ public class ShowListAppServiceQueryTests
     [Fact]
     public void TonightsEpisodes_ExcludesDistantEpisodes()
     {
-        // TonightsEpisodes() hard-codes AiringAroundNowForUser(0, 0). We can't assert exact
-        // instant inclusion without a timing race, but a 30-day-old episode must never appear
-        // in a same-day window regardless of the few milliseconds between setup and the call.
+        // Tonight means today's local date; a 30-day-old episode must never appear.
         using var db = new TestDb();
         using (var ctx = db.CreateContext())
         {

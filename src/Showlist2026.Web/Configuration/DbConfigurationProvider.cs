@@ -33,15 +33,14 @@ namespace Showlist2026.Web.Configuration
                     }
                     catch
                     {
-                        // Table may not exist yet (migration not applied)
-                        Data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        // Table may not exist yet (migration not applied). Keep whatever is
+                        // loaded: on a reload, a passing DB error used to drop every override.
                     }
                 }
             }
             catch
             {
-                // DB not available at startup — skip
-                Data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                // DB not available — keep what is already loaded (nothing, at startup)
             }
         }
     }
