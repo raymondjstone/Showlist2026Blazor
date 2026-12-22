@@ -9,3 +9,4 @@ setup-secrets.bat
 TestResults/
 coverage-raw/
 coverage.cobertura.xml
+/src/Showlist2026.Web/Properties/PublishProfiles
